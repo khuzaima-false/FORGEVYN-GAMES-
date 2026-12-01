@@ -2,23 +2,25 @@
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
+  AlertTriangle,
   Bookmark,
   Gamepad2,
   Heart,
   Info,
-  MonitorPlay,
   Play,
   RotateCcw,
   Search,
-  Smartphone,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
+import { useAuth } from "@/components/auth-modal";
 
 /**
  * Discovery Feed
+ * - One strict vertical feed: every card lives in a 9:16 container.
  * - Live games straight from Supabase (published only, enforced by RLS).
- * - Toggle between a 16:9 grid and a 9:16 vertical shorts feed.
+ * - Likes and saves are persisted in game_likes / saved_games, with
+ *   optimistic UI and rollback if the request fails.
  * - Search supports plain words (title match) and #hashtags (tag match).
  * - Cards open an in-page iframe player built from each game's `game_code`
  *   (a URL opens directly, raw HTML is rendered with srcDoc).
@@ -39,7 +41,13 @@ type FeedGame = {
   creator: { username: string } | null;
 };
 
-type ViewMode = "grid" | "shorts";
+type ReactionKind = "liked" | "saved";
+
+type ReactionSets = {
+  userId: string;
+  liked: Set<string>;
+  saved: Set<string>;
+};
 
 // PostgREST embeds can come back as an object or a one-element array depending
 // on the query, so normalise before putting rows into state.
@@ -62,6 +70,8 @@ const RATIOS: Record<string, [number, number]> = {
 
 const GAMES_SELECT =
   "id, title, description, hashtags, thumbnail_url, game_code, aspect_ratio, ad_mode, likes_count, saves_count, created_at, creator:profiles(username)";
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 // Pure data fetch (no state) so it can be reused by the load effect and retry.
 function queryGames() {
@@ -90,13 +100,58 @@ function thumbnailStyle(game: FeedGame): CSSProperties {
   return { background: "linear-gradient(135deg, #0e1a2e 0%, #10281c 100%)" };
 }
 
+function applyCountDelta(
+  game: FeedGame,
+  kind: ReactionKind,
+  delta: number,
+): FeedGame {
+  if (kind === "liked") {
+    return { ...game, likes_count: Math.max(0, game.likes_count + delta) };
+  }
+
+  return { ...game, saves_count: Math.max(0, game.saves_count + delta) };
+}
+
+function flipReaction(
+  current: ReactionSets | null,
+  userId: string,
+  kind: ReactionKind,
+  gameId: string,
+  active: boolean,
+): ReactionSets | null {
+  if (!current || current.userId !== userId) return current;
+
+  const next = new Set(current[kind]);
+  if (active) next.add(gameId);
+  else next.delete(gameId);
+
+  return { ...current, [kind]: next };
+}
+
+function reactionErrorMessage(error: { code?: string; message?: string }): string {
+  if (error.code === "42P01" || error.code === "PGRST205") {
+    return "Likes and saves aren't set up yet — run supabase/game-likes-saves.sql in the Supabase SQL editor.";
+  }
+
+  if (error.code === "23503") {
+    return "That game is no longer available.";
+  }
+
+  return "Couldn't update that just now. Please try again.";
+}
+
 export default function FeedPage() {
+  const { user, openAuthModal } = useAuth();
+
   const [games, setGames] = useState<FeedGame[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<ViewMode>("grid");
   const [activeGame, setActiveGame] = useState<FeedGame | null>(null);
+
+  const [reactions, setReactions] = useState<ReactionSets | null>(null);
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [reactionError, setReactionError] = useState<string | null>(null);
 
   // Initial load happens inside the effect so state updates stay in one place.
   useEffect(() => {
@@ -122,6 +177,39 @@ export default function FeedPage() {
     };
   }, []);
 
+  // Load this user's likes and saves once per sign-in. Game ids are matched
+  // locally, so optimistic count updates never re-trigger this fetch.
+  useEffect(() => {
+    if (!user) return;
+
+    const userId = user.id;
+    let cancelled = false;
+
+    async function loadReactions() {
+      const [likesResult, savesResult] = await Promise.all([
+        supabase.from("game_likes").select("game_id").eq("user_id", userId),
+        supabase.from("saved_games").select("game_id").eq("user_id", userId),
+      ]);
+
+      if (cancelled) return;
+
+      setReactions({
+        userId,
+        liked: new Set(
+          (likesResult.data ?? []).map((row) => row.game_id as string),
+        ),
+        saved: new Set(
+          (savesResult.data ?? []).map((row) => row.game_id as string),
+        ),
+      });
+    }
+
+    loadReactions();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
   // Used by the retry buttons (event handlers may set state directly).
   async function retryFetch() {
     setLoading(true);
@@ -136,6 +224,73 @@ export default function FeedPage() {
     }
 
     setLoading(false);
+  }
+
+  const activeReactions =
+    user && reactions && reactions.userId === user.id ? reactions : null;
+  const likedIds: ReadonlySet<string> = activeReactions?.liked ?? EMPTY_IDS;
+  const savedIds: ReadonlySet<string> = activeReactions?.saved ?? EMPTY_IDS;
+  const reactionsReady = activeReactions !== null;
+
+  // Optimistic toggle: flip the UI immediately, persist in the background and
+  // roll the change back if Supabase rejects it.
+  async function toggleReaction(kind: ReactionKind, gameId: string) {
+    if (!user) {
+      openAuthModal(
+        kind === "liked"
+          ? "Sign in to like games and support creators."
+          : "Sign in to save games for later.",
+      );
+      return;
+    }
+
+    if (!activeReactions) return;
+
+    const pendingKey = `${kind}:${gameId}`;
+    if (pending[pendingKey]) return;
+
+    const currentSet =
+      kind === "liked" ? activeReactions.liked : activeReactions.saved;
+    const wasActive = currentSet.has(gameId);
+    const delta = wasActive ? -1 : 1;
+    const table = kind === "liked" ? "game_likes" : "saved_games";
+
+    setReactionError(null);
+    setPending((current) => ({ ...current, [pendingKey]: true }));
+    setReactions((current) =>
+      flipReaction(current, user.id, kind, gameId, !wasActive),
+    );
+    setGames((current) =>
+      current.map((game) => applyCountDelta(game, kind, delta)),
+    );
+
+    const { error: requestError } = wasActive
+      ? await supabase
+          .from(table)
+          .delete()
+          .eq("user_id", user.id)
+          .eq("game_id", gameId)
+      : await supabase
+          .from(table)
+          .insert({ user_id: user.id, game_id: gameId });
+
+    // 23505 = the row already existed (e.g. toggled in another tab): keep the
+    // optimistic "active" state instead of rolling back.
+    if (requestError && requestError.code !== "23505") {
+      setReactions((current) =>
+        flipReaction(current, user.id, kind, gameId, wasActive),
+      );
+      setGames((current) =>
+        current.map((game) => applyCountDelta(game, kind, -delta)),
+      );
+      setReactionError(reactionErrorMessage(requestError));
+    }
+
+    setPending((current) => {
+      const next = { ...current };
+      delete next[pendingKey];
+      return next;
+    });
   }
 
   // Lock page scroll while the player modal is open.
@@ -219,51 +374,31 @@ export default function FeedPage() {
           Discover games
         </h1>
         <p className="mt-1 text-sm text-slate-400">
-          Community-made browser games. Filter by hashtag to find your next obsession.
+          One vertical feed of community-made browser games. Scroll, play, like
+          and save your next obsession.
         </p>
 
         <div className="sticky top-16 z-40 -mx-4 mt-6 space-y-3 bg-background/85 px-4 py-3 backdrop-blur-xl sm:-mx-6 sm:px-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search games or filter by tag — try #arcade"
-                aria-label="Search games"
-                className="h-11 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] pl-10 pr-10 text-sm text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery("")}
-                  aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-
-            <div
-              role="group"
-              aria-label="Feed layout"
-              className="flex shrink-0 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1"
-            >
-              <ViewToggleButton
-                active={view === "grid"}
-                onClick={() => setView("grid")}
-                icon={<MonitorPlay className="h-4 w-4" />}
-                label="16:9 Grid"
-              />
-              <ViewToggleButton
-                active={view === "shorts"}
-                onClick={() => setView("shorts")}
-                icon={<Smartphone className="h-4 w-4" />}
-                label="9:16 Shorts"
-              />
-            </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search games or filter by tag — try #arcade"
+              aria-label="Search games"
+              className="h-11 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] pl-10 pr-10 text-sm text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           {suggestedTags.length > 0 && (
@@ -287,49 +422,54 @@ export default function FeedPage() {
         </div>
       </div>
 
-      {view === "grid" ? (
-        <section className="mx-auto w-full max-w-7xl flex-1 px-4 pb-16 pt-2 sm:px-6 lg:px-8">
-          {loading ? (
-            <GridSkeleton />
-          ) : error ? (
-            <FeedError message={error} onRetry={retryFetch} />
-          ) : filtered.length === 0 ? (
-            <EmptyState hasFilters={hasFilters} onClear={() => setQuery("")} />
-          ) : (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {filtered.map((game) => (
-                <GameCard
+      <section className="mx-auto w-full max-w-xl flex-1 px-4 pb-16 pt-2 sm:px-6">
+        {reactionError && (
+          <div className="mx-auto mb-4 flex max-w-[440px] items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <p className="flex-1">{reactionError}</p>
+            <button
+              type="button"
+              onClick={() => setReactionError(null)}
+              aria-label="Dismiss"
+              className="rounded p-0.5 text-rose-300/70 transition-colors hover:text-rose-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <FeedSkeleton />
+        ) : error ? (
+          <FeedError message={error} onRetry={retryFetch} />
+        ) : filtered.length === 0 ? (
+          <EmptyState hasFilters={hasFilters} onClear={() => setQuery("")} />
+        ) : (
+          <div className="flex flex-col items-center gap-6">
+            {filtered.map((game) => {
+              const liked = likedIds.has(game.id);
+              const saved = savedIds.has(game.id);
+              const likePending = Boolean(pending[`liked:${game.id}`]);
+              const savePending = Boolean(pending[`saved:${game.id}`]);
+
+              return (
+                <ShortsCard
                   key={game.id}
                   game={game}
+                  liked={liked}
+                  saved={saved}
+                  likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
+                  saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
                   onPlay={() => setActiveGame(game)}
+                  onLike={() => toggleReaction("liked", game.id)}
+                  onSave={() => toggleReaction("saved", game.id)}
                   onTag={toggleTag}
                 />
-              ))}
-            </div>
-          )}
-        </section>
-      ) : (
-        <section className="flex-1 pb-10">
-          {loading ? (
-            <ShortsSkeleton />
-          ) : error ? (
-            <FeedError message={error} onRetry={retryFetch} />
-          ) : filtered.length === 0 ? (
-            <EmptyState hasFilters={hasFilters} onClear={() => setQuery("")} />
-          ) : (
-            <div className="mx-auto h-[calc(100dvh-14rem)] min-h-[420px] max-w-3xl snap-y snap-mandatory overflow-y-auto rounded-3xl">
-              {filtered.map((game) => (
-                <div
-                  key={game.id}
-                  className="flex h-full w-full snap-start items-center justify-center px-3"
-                >
-                  <ShortsCard game={game} onPlay={() => setActiveGame(game)} />
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {activeGame && (
         <GamePlayer game={activeGame} onClose={() => setActiveGame(null)} />
@@ -338,113 +478,29 @@ export default function FeedPage() {
   );
 }
 
-function ViewToggleButton({
-  active,
-  onClick,
-  icon,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${
-        active ? "bg-accent/15 text-accent" : "text-slate-400 hover:text-white"
-      }`}
-    >
-      {icon}
-      {label}
-    </button>
-  );
-}
-
-function GameCard({
+function ShortsCard({
   game,
+  liked,
+  saved,
+  likeDisabled,
+  saveDisabled,
   onPlay,
+  onLike,
+  onSave,
   onTag,
 }: {
   game: FeedGame;
+  liked: boolean;
+  saved: boolean;
+  likeDisabled: boolean;
+  saveDisabled: boolean;
   onPlay: () => void;
+  onLike: () => void;
+  onSave: () => void;
   onTag: (tag: string) => void;
 }) {
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-white/[0.06] bg-white/[0.03] transition-colors hover:border-accent/30">
-      <div
-        className="relative aspect-video"
-        style={thumbnailStyle(game)}
-        role="img"
-        aria-label={game.thumbnail_url ? game.title : undefined}
-      >
-        {!game.thumbnail_url && (
-          <span className="absolute inset-0 flex items-center justify-center text-slate-600">
-            <Gamepad2 className="h-9 w-9" />
-          </span>
-        )}
-
-        <span className="absolute left-3 top-3 rounded-full border border-white/15 bg-black/60 px-2 py-0.5 text-[10px] font-medium text-slate-300 backdrop-blur">
-          {game.aspect_ratio}
-        </span>
-
-        <button
-          type="button"
-          onClick={onPlay}
-          aria-label={`Play ${game.title}`}
-          className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-accent text-[#04120a] shadow-lg transition-transform hover:scale-105"
-        >
-          <Play className="h-4 w-4 fill-current" />
-        </button>
-      </div>
-
-      <div className="flex flex-1 flex-col gap-3 p-4">
-        <div>
-          <h3 className="truncate font-semibold text-white">{game.title}</h3>
-          <p className="mt-0.5 text-xs text-accent">
-            @{game.creator?.username ?? "unknown"}
-          </p>
-        </div>
-
-        {game.hashtags.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {game.hashtags.slice(0, 3).map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => onTag(tag)}
-                className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-slate-300 transition-colors hover:bg-accent/15 hover:text-accent"
-              >
-                #{tag}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="mt-auto flex items-center gap-4 border-t border-white/[0.06] pt-3 text-xs text-slate-400">
-          <span className="flex items-center gap-1.5">
-            <Heart className="h-3.5 w-3.5 text-rose-400" />
-            {formatCount(game.likes_count)}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <Bookmark className="h-3.5 w-3.5 text-accent" />
-            {formatCount(game.saves_count)}
-          </span>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function ShortsCard({ game, onPlay }: { game: FeedGame; onPlay: () => void }) {
-  return (
-    <article
-      className="relative aspect-[9/16] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0b1424] shadow-2xl"
-      style={{ width: "min(94vw, calc((100dvh - 14rem) * 9 / 16))" }}
-    >
+    <article className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0b1424] shadow-2xl transition-colors hover:border-accent/30">
       <div
         className="absolute inset-0"
         style={thumbnailStyle(game)}
@@ -458,50 +514,110 @@ function ShortsCard({ game, onPlay }: { game: FeedGame; onPlay: () => void }) {
         )}
       </div>
 
-      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
-
-      <span className="absolute right-3 top-3 rounded-full border border-white/15 bg-black/60 px-2 py-0.5 text-[10px] font-medium text-slate-300 backdrop-blur">
-        {game.aspect_ratio}
-      </span>
+      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/10" />
 
       <button
         type="button"
         onClick={onPlay}
         aria-label={`Play ${game.title}`}
-        className="absolute left-1/2 top-[38%] flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-accent/90 text-[#04120a] shadow-[0_0_40px_-5px_rgba(34,197,94,0.8)] transition-transform hover:scale-105"
+        className="absolute left-1/2 top-[34%] flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-accent/90 text-[#04120a] shadow-[0_0_40px_-5px_rgba(34,197,94,0.8)] transition-transform hover:scale-105"
       >
         <Play className="h-6 w-6 fill-current" />
       </button>
 
-      <div className="absolute inset-x-0 bottom-0 space-y-2.5 p-5">
-        <h3 className="text-lg font-semibold text-white">{game.title}</h3>
-        <p className="text-xs text-accent">@{game.creator?.username ?? "unknown"}</p>
+      <div className="absolute bottom-5 right-3 flex flex-col items-center gap-4">
+        <ReactionButton
+          active={liked}
+          tone="rose"
+          icon={<Heart className={`h-5 w-5 ${liked ? "fill-current" : ""}`} />}
+          count={game.likes_count}
+          label={liked ? "Unlike" : "Like"}
+          disabled={likeDisabled}
+          onClick={onLike}
+        />
+        <ReactionButton
+          active={saved}
+          tone="accent"
+          icon={
+            <Bookmark className={`h-5 w-5 ${saved ? "fill-current" : ""}`} />
+          }
+          count={game.saves_count}
+          label={saved ? "Remove from saved" : "Save"}
+          disabled={saveDisabled}
+          onClick={onSave}
+        />
+      </div>
+
+      <div className="absolute inset-x-0 bottom-0 space-y-2.5 p-5 pr-20">
+        <h3 className="text-lg font-semibold text-white drop-shadow">
+          {game.title}
+        </h3>
+        <p className="text-xs text-accent">
+          @{game.creator?.username ?? "unknown"}
+        </p>
 
         {game.hashtags.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {game.hashtags.slice(0, 4).map((tag) => (
-              <span
+              <button
                 key={tag}
-                className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-slate-200"
+                type="button"
+                onClick={() => onTag(tag)}
+                className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-slate-200 backdrop-blur transition-colors hover:bg-accent/20 hover:text-accent"
               >
                 #{tag}
-              </span>
+              </button>
             ))}
           </div>
         )}
-
-        <div className="flex items-center gap-4 pt-1 text-xs text-slate-300">
-          <span className="flex items-center gap-1.5">
-            <Heart className="h-3.5 w-3.5 text-rose-400" />
-            {formatCount(game.likes_count)}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <Bookmark className="h-3.5 w-3.5 text-accent" />
-            {formatCount(game.saves_count)}
-          </span>
-        </div>
       </div>
     </article>
+  );
+}
+
+function ReactionButton({
+  active,
+  tone,
+  icon,
+  count,
+  label,
+  disabled,
+  onClick,
+}: {
+  active: boolean;
+  tone: "rose" | "accent";
+  icon: React.ReactNode;
+  count: number;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const activeClasses =
+    tone === "rose"
+      ? "border-rose-400/50 bg-rose-500/25 text-rose-400"
+      : "border-accent/50 bg-accent/20 text-accent";
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      className="flex flex-col items-center gap-1.5 transition-transform hover:scale-105 disabled:cursor-wait disabled:hover:scale-100"
+    >
+      <span
+        className={`flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
+          active ? activeClasses : "border-white/15 bg-black/45 text-white"
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="text-[11px] font-semibold text-white/90 drop-shadow">
+        {formatCount(count)}
+      </span>
+    </button>
   );
 }
 
@@ -578,23 +694,15 @@ function GamePlayer({ game, onClose }: { game: FeedGame; onClose: () => void }) 
   );
 }
 
-function GridSkeleton() {
+function FeedSkeleton() {
   return (
-    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      {Array.from({ length: 8 }, (_, index) => (
+    <div className="flex flex-col items-center gap-6">
+      {Array.from({ length: 2 }, (_, index) => (
         <div
           key={index}
-          className="h-64 animate-pulse rounded-2xl border border-white/[0.04] bg-white/[0.04]"
+          className="mx-auto aspect-[9/16] w-full max-w-[440px] animate-pulse rounded-3xl border border-white/[0.04] bg-white/[0.04]"
         />
       ))}
-    </div>
-  );
-}
-
-function ShortsSkeleton() {
-  return (
-    <div className="mx-auto h-[calc(100dvh-14rem)] min-h-[420px] max-w-3xl px-3">
-      <div className="mx-auto aspect-[9/16] h-full animate-pulse rounded-3xl border border-white/[0.04] bg-white/[0.04]" />
     </div>
   );
 }
