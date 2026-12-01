@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import Link from "next/link";
 import {
+  ArrowRight,
   Crown,
   Gamepad2,
   ImagePlus,
   Layers,
   Loader,
   Lock,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash,
@@ -97,6 +100,11 @@ export default function StudioPage() {
   const [profile, setProfile] = useState<StudioProfile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
 
+  // Publishing is gated on a developer_profiles row (/developer/register).
+  const [developerGate, setDeveloperGate] = useState<
+    "loading" | "missing" | "ready"
+  >("loading");
+
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [hashtags, setHashtags] = useState("");
@@ -137,6 +145,33 @@ export default function StudioPage() {
     }
 
     load();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // Requirement: a developer_profiles row must exist before anything can be
+  // published. Missing table or a network error both fail closed — no
+  // publishing until a developer profile is confirmed.
+  useEffect(() => {
+    if (!user) return;
+
+    const userId = user.id;
+    let cancelled = false;
+
+    async function checkDeveloperProfile() {
+      const { data, error } = await supabase
+        .from("developer_profiles")
+        .select("id")
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (cancelled) return;
+
+      setDeveloperGate(!error && data ? "ready" : "missing");
+    }
+
+    checkDeveloperProfile();
     return () => {
       cancelled = true;
     };
@@ -215,7 +250,11 @@ export default function StudioPage() {
   );
 
   const allChecked = SAFETY_RULES.every((rule) => checks[rule.id]);
-  const canGenerate = title.trim().length > 0 && prompt.trim().length > 0 && allChecked;
+  const canGenerate =
+    title.trim().length > 0 &&
+    prompt.trim().length > 0 &&
+    allChecked &&
+    developerGate === "ready";
 
   function handleThumbnail(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -261,6 +300,30 @@ export default function StudioPage() {
             </span>
           </div>
         </div>
+
+        {developerGate === "missing" && (
+          <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+              <div>
+                <p className="text-sm font-medium text-amber-200">
+                  One step before you can publish
+                </p>
+                <p className="mt-0.5 text-xs text-amber-200/80">
+                  Create your developer profile to unlock publishing, storage and
+                  payouts. It takes about a minute.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/developer/register"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 text-sm font-semibold text-[#1a1205] transition hover:brightness-105"
+            >
+              Complete developer signup
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        )}
 
         <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
           <div className="space-y-6">
@@ -529,10 +592,29 @@ export default function StudioPage() {
                 <Sparkles className="h-4 w-4" />
                 Generate game
               </button>
-              {!allChecked && (
+              {developerGate !== "ready" ? (
                 <p className="mt-2 text-center text-xs text-slate-500">
-                  Tick every safety box to unlock generation.
+                  {developerGate === "loading" ? (
+                    "Checking your developer profile…"
+                  ) : (
+                    <>
+                      Complete your{" "}
+                      <Link
+                        href="/developer/register"
+                        className="font-medium text-accent underline-offset-2 hover:underline"
+                      >
+                        developer profile
+                      </Link>{" "}
+                      to unlock publishing.
+                    </>
+                  )}
                 </p>
+              ) : (
+                !allChecked && (
+                  <p className="mt-2 text-center text-xs text-slate-500">
+                    Tick every safety box to unlock generation.
+                  </p>
+                )
               )}
             </div>
           </aside>
