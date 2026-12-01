@@ -32,6 +32,9 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# ...but the public Supabase config is committed on purpose so Workers Builds
+# (CI) gets the NEXT_PUBLIC_* values. Locally, .env.local takes precedence.
+!.env.production
 
 # vercel
 .vercel
