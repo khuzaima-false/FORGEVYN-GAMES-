@@ -3,6 +3,8 @@
 -- Run this ONCE in the Supabase SQL Editor (paste the whole file → Run).
 -- Safe to run on an existing project: it only adds the developer_profiles
 -- table and its security rules. Requires supabase/schema.sql to be in place.
+-- After running this, run supabase/storage-quota.sql to enable the
+-- 5 GB quota tracking and enforcement on the games table.
 -- ============================================================================
 
 
@@ -19,8 +21,8 @@ create table if not exists public.developer_profiles (
                       check (char_length(bio) <= 160),
   storage_used_bytes  bigint not null default 0
                       check (storage_used_bytes >= 0),
-  storage_limit_bytes bigint not null default 1073741824
-                      check (storage_limit_bytes > 0),  -- 1 GiB default quota
+  storage_limit_bytes bigint not null default 5368709120
+                      check (storage_limit_bytes > 0),  -- 5 GiB free quota
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now()
 );
@@ -69,7 +71,7 @@ begin
 
   if tg_op = 'INSERT' then
     new.storage_used_bytes  := 0;
-    new.storage_limit_bytes := 1073741824;  -- 1 GiB
+    new.storage_limit_bytes := 5368709120;  -- 5 GiB
   else
     new.storage_used_bytes  := old.storage_used_bytes;
     new.storage_limit_bytes := old.storage_limit_bytes;

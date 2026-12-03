@@ -49,8 +49,8 @@ const BENEFITS = [
   },
   {
     icon: HardDrive,
-    title: "1 GB asset storage",
-    text: "Room for thumbnails, sprites and game bundles — quota is tracked for you.",
+    title: "5 GB asset storage",
+    text: "Room for generated game files, thumbnails and assets — usage is tracked against your free 5 GB quota.",
   },
   {
     icon: Sparkles,
@@ -458,8 +458,8 @@ export default function DeveloperRegisterPage() {
                 <div className="h-full w-0 rounded-full bg-accent" />
               </div>
               <p className="mt-2 text-xs text-slate-400">
-                0 MB of 1 GB used. Quota grows with your tier — usage is tracked
-                server-side so it can&apos;t be faked.
+                0 MB of 5 GB used. Usage is tracked server-side against your free
+                quota, so it can&apos;t be faked.
               </p>
             </section>
           </aside>

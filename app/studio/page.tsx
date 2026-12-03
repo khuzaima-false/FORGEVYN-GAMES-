@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
-  Crown,
   Gamepad2,
+  HardDrive,
   ImagePlus,
   Layers,
   Loader,
@@ -18,14 +18,20 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
+import {
+  FREE_STORAGE_LIMIT_BYTES,
+  formatStorage,
+  gameStorageBytes,
+  getStorageStatus,
+} from "@/lib/storage";
 
 /**
  * AI Game Studio
  * UI for describing and configuring a game before generation:
  * - Prompt command box, title and hashtags
- * - Tier limits pulled live from the creator's profile
+ * - 5 GB storage quota pulled live from the developer profile
  * - Aspect ratio + ad placement (Option 1 / Option 2) selection
- * - Thumbnail uploader (local preview — Storage upload comes later)
+ * - Thumbnail asset picker (counts toward the storage quota)
  * - Safety compliance checkboxes that gate the Generate button
  *
  * The Generate button is intentionally a stub until an AI provider is wired up.
@@ -34,20 +40,9 @@ import { useAuth } from "@/components/auth-modal";
 type StudioProfile = {
   username: string;
   tier: string;
-  game_count: number;
 };
 
-const TIER_ORDER = ["free", "tier100", "tier500", "tier1000"] as const;
-type Tier = (typeof TIER_ORDER)[number];
-
-const TIER_LIMITS: Record<Tier, number> = {
-  free: 1,
-  tier100: 100,
-  tier500: 500,
-  tier1000: 1000,
-};
-
-const TIER_LABELS: Record<Tier, string> = {
+const TIER_LABELS: Record<string, string> = {
   free: "Free",
   tier100: "Tier 100",
   tier500: "Tier 500",
@@ -118,6 +113,12 @@ export default function StudioPage() {
     playable: false,
   });
   const [showNotice, setShowNotice] = useState(false);
+  const [storage, setStorage] = useState({
+    used: 0,
+    limit: FREE_STORAGE_LIMIT_BYTES,
+  });
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [thumbnailBytes, setThumbnailBytes] = useState(0);
 
   // Loads (and reloads) the creator profile whenever auth state changes,
   // so signing in through the auth modal unlocks the Studio instantly.
@@ -130,7 +131,7 @@ export default function StudioPage() {
     async function load() {
       const { data, error } = await supabase
         .from("profiles")
-        .select("username, tier, game_count")
+        .select("username, tier")
         .eq("id", userId)
         .single();
 
@@ -162,13 +163,21 @@ export default function StudioPage() {
     async function checkDeveloperProfile() {
       const { data, error } = await supabase
         .from("developer_profiles")
-        .select("id")
+        .select("storage_used_bytes, storage_limit_bytes")
         .eq("id", userId)
         .maybeSingle();
 
       if (cancelled) return;
 
-      setDeveloperGate(!error && data ? "ready" : "missing");
+      const ready = !error && !!data;
+      setDeveloperGate(ready ? "ready" : "missing");
+
+      if (ready && data) {
+        setStorage({
+          used: Number(data.storage_used_bytes ?? 0),
+          limit: Number(data.storage_limit_bytes ?? FREE_STORAGE_LIMIT_BYTES),
+        });
+      }
     }
 
     checkDeveloperProfile();
@@ -236,25 +245,17 @@ export default function StudioPage() {
     );
   }
 
-  const tier: Tier = TIER_ORDER.includes(profile.tier as Tier)
-    ? (profile.tier as Tier)
-    : "free";
-  const limit = TIER_LIMITS[tier];
-  const used = profile.game_count;
-  const remaining = Math.max(limit - used, 0);
-  const usagePercent = Math.min(100, Math.round((used / limit) * 100));
-  const atLimit = remaining === 0;
-
-  const nextTier = TIER_ORDER.slice(TIER_ORDER.indexOf(tier) + 1).find(
-    (candidate) => TIER_LIMITS[candidate] > limit,
-  );
+  const tierLabel = TIER_LABELS[profile.tier] ?? profile.tier;
+  const storageStatus = getStorageStatus(storage.used, storage.limit);
+  const storageFull = !storageStatus.allowed;
 
   const allChecked = SAFETY_RULES.every((rule) => checks[rule.id]);
   const canGenerate =
     title.trim().length > 0 &&
     prompt.trim().length > 0 &&
     allChecked &&
-    developerGate === "ready";
+    developerGate === "ready" &&
+    !storageFull;
 
   function handleThumbnail(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -263,16 +264,46 @@ export default function StudioPage() {
     if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
     setThumbnailUrl(URL.createObjectURL(file));
     setThumbnailName(file.name);
+    setThumbnailBytes(file.size);
+
+    const status = getStorageStatus(storage.used, storage.limit, file.size);
+    if (!status.allowed) {
+      setStorageError(
+        `That thumbnail is ${formatStorage(file.size)}. Only ${formatStorage(status.remainingBytes)} of your ${formatStorage(status.limitBytes)} quota is free.`,
+      );
+    } else {
+      setStorageError(null);
+    }
   }
 
   function clearThumbnail() {
     if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
     setThumbnailUrl(null);
     setThumbnailName(null);
+    setThumbnailBytes(0);
+    setStorageError(null);
   }
 
   function handleGenerate() {
     if (!canGenerate) return;
+
+    // The generated game HTML will be passed as gameCode here once the AI
+    // provider is connected. Thumbnails are assets and count too.
+    const incomingBytes = gameStorageBytes({
+      gameCode: "",
+      thumbnailUrl,
+      assetBytes: thumbnailBytes,
+    });
+    const status = getStorageStatus(storage.used, storage.limit, incomingBytes);
+
+    if (!status.allowed) {
+      setStorageError(
+        `Not enough storage. ${formatStorage(status.remainingBytes)} remaining of your ${formatStorage(status.limitBytes)} quota.`,
+      );
+      return;
+    }
+
+    setStorageError(null);
     // TODO: connect your AI provider here. Everything collected in this form
     // (prompt, title, hashtags, aspect, ad_mode) is ready to send.
     setShowNotice(true);
@@ -296,7 +327,7 @@ export default function StudioPage() {
               @{profile.username}
             </span>
             <span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1.5 font-medium text-accent">
-              {TIER_LABELS[tier]} tier
+              {tierLabel} tier
             </span>
           </div>
         </div>
@@ -459,39 +490,34 @@ export default function StudioPage() {
             <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-2 text-sm font-medium text-white">
-                  <Crown className="h-4 w-4 text-accent" />
-                  {TIER_LABELS[tier]} tier
+                  <HardDrive className="h-4 w-4 text-accent" />
+                  Storage
                 </span>
                 <span className="text-xs text-slate-400">
-                  {used} / {limit} games
+                  {formatStorage(storageStatus.usedBytes)} /{" "}
+                  {formatStorage(storageStatus.limitBytes)}
                 </span>
               </div>
 
               <div
                 className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10"
                 role="progressbar"
-                aria-valuenow={used}
+                aria-valuenow={storageStatus.usedBytes}
                 aria-valuemin={0}
-                aria-valuemax={limit}
-                aria-label="Games used on your tier"
+                aria-valuemax={storageStatus.limitBytes}
+                aria-label="Storage used"
               >
                 <div
-                  className={`h-full rounded-full transition-all ${atLimit ? "bg-rose-400" : "bg-accent"}`}
-                  style={{ width: `${usagePercent}%` }}
+                  className={`h-full rounded-full transition-all ${storageFull ? "bg-rose-400" : "bg-accent"}`}
+                  style={{ width: `${storageStatus.percentUsed}%` }}
                 />
               </div>
 
               <p className="mt-2 text-xs text-slate-400">
-                {atLimit
-                  ? "You've hit your tier limit — upgrade to publish more games."
-                  : `${remaining} generation${remaining === 1 ? "" : "s"} left on this tier.`}
+                {storageFull
+                  ? "Storage full — delete a game or remove assets to free space."
+                  : `${formatStorage(storageStatus.remainingBytes)} of ${formatStorage(storageStatus.limitBytes)} remaining.`}
               </p>
-
-              {nextTier && (
-                <p className="mt-3 rounded-lg bg-accent/10 p-2.5 text-xs text-accent">
-                  Upgrade to {TIER_LABELS[nextTier]} for {TIER_LIMITS[nextTier]} games.
-                </p>
-              )}
             </section>
 
             <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
@@ -537,8 +563,8 @@ export default function StudioPage() {
               )}
 
               <p className="mt-3 text-xs text-slate-500">
-                The preview stays on your device for now — Supabase Storage upload gets wired
-                up in a later step.
+                Thumbnails are optional assets. Their size counts toward your{" "}
+                {formatStorage(storageStatus.limitBytes)} storage quota when the game is saved.
               </p>
             </section>
 
@@ -570,6 +596,13 @@ export default function StudioPage() {
                 ))}
               </div>
             </section>
+
+            {storageError && (
+              <div className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <p>{storageError}</p>
+              </div>
+            )}
 
             {showNotice && (
               <div className="flex items-start gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm text-amber-200">
@@ -609,6 +642,10 @@ export default function StudioPage() {
                     </>
                   )}
                 </p>
+              ) : storageFull ? (
+                <p className="mt-2 text-center text-xs text-slate-500">
+                  Storage full — delete a game or remove assets to free space.
+                </p>
               ) : (
                 !allChecked && (
                   <p className="mt-2 text-center text-xs text-slate-500">
@@ -637,8 +674,8 @@ function SignedOutCard({ onSignIn }: { onSignIn: () => void }) {
         </span>
         <h2 className="text-xl font-semibold text-white">Sign in to use the Studio</h2>
         <p className="mt-2 text-sm text-slate-400">
-          Your tier, game allowance and ad settings live on your ForgeVyn
-          profile, so the Studio unlocks as soon as you&apos;re signed in.
+          Your profile, 5 GB storage quota and ad settings live on your ForgeVyn
+          account, so the Studio unlocks as soon as you&apos;re signed in.
         </p>
         <button
           type="button"

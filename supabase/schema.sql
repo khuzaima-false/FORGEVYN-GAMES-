@@ -37,6 +37,8 @@ create table if not exists public.games (
   hashtags      text[] not null default '{}',      -- e.g. '{puzzle,2d,arcade}' (no '#' symbol)
   thumbnail_url text,
   game_code     text not null default '',           -- the game's HTML/JS bundle
+  asset_bytes   bigint not null default 0           -- uploaded assets (thumbnails, sprites, etc.)
+                check (asset_bytes >= 0),
   aspect_ratio  text not null default '16:9'
                 check (aspect_ratio in ('16:9', '9:16')),
   ad_mode       text not null default 'normal'
@@ -44,6 +46,15 @@ create table if not exists public.games (
   is_published  boolean not null default true,      -- true = visible to everyone, false = hidden draft
   likes_count   integer not null default 0 check (likes_count >= 0),
   saves_count   integer not null default 0 check (saves_count >= 0),
+  storage_bytes bigint generated always as (
+    coalesce(octet_length(game_code), 0)::bigint
+    + case
+        when thumbnail_url like 'data:%'
+          then coalesce(octet_length(thumbnail_url), 0)::bigint
+        else 0::bigint
+      end
+    + greatest(asset_bytes, 0)
+  ) stored,
   created_at    timestamptz not null default now()
 );
 
@@ -330,7 +341,7 @@ create table if not exists public.developer_profiles (
                       check (char_length(bio) <= 160),
   storage_used_bytes  bigint not null default 0
                       check (storage_used_bytes >= 0),
-  storage_limit_bytes bigint not null default 1073741824
+  storage_limit_bytes bigint not null default 5368709120
                       check (storage_limit_bytes > 0),
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now()
@@ -369,7 +380,7 @@ begin
 
   if tg_op = 'INSERT' then
     new.storage_used_bytes  := 0;
-    new.storage_limit_bytes := 1073741824;
+    new.storage_limit_bytes := 5368709120;
   else
     new.storage_used_bytes  := old.storage_used_bytes;
     new.storage_limit_bytes := old.storage_limit_bytes;
@@ -571,6 +582,140 @@ create policy "saved_games_delete_own"
 
 grant select, insert, delete on public.game_likes  to authenticated;
 grant select, insert, delete on public.saved_games to authenticated;
+
+
+-- ---------------------------------------------------------------------------
+-- 11. STORAGE QUOTA  (5 GB per developer)
+--     Standalone one-time script: supabase/storage-quota.sql
+-- ---------------------------------------------------------------------------
+
+-- Existing projects created before the quota need the generated column added.
+alter table public.games
+  add column if not exists asset_bytes bigint not null default 0
+  check (asset_bytes >= 0);
+
+alter table public.games
+  add column if not exists storage_bytes bigint
+  generated always as (
+    coalesce(octet_length(game_code), 0)::bigint
+    + case
+        when thumbnail_url like 'data:%'
+          then coalesce(octet_length(thumbnail_url), 0)::bigint
+        else 0::bigint
+      end
+    + greatest(asset_bytes, 0)
+  ) stored;
+
+create or replace function public.format_storage_size(p_bytes bigint)
+returns text
+language sql
+immutable
+as $$
+  select case
+    when p_bytes >= 1099511627776 then round(p_bytes::numeric / 1099511627776, 2)::text || ' TB'
+    when p_bytes >= 1073741824    then round(p_bytes::numeric / 1073741824, 2)::text || ' GB'
+    when p_bytes >= 1048576       then round(p_bytes::numeric / 1048576, 1)::text || ' MB'
+    when p_bytes >= 1024          then round(p_bytes::numeric / 1024, 1)::text || ' KB'
+    else p_bytes::text || ' bytes'
+  end;
+$$;
+
+select set_config('forgevyn.internal', 'on', true);
+
+update public.developer_profiles
+   set storage_limit_bytes = 5368709120
+ where storage_limit_bytes < 5368709120;
+
+update public.developer_profiles
+   set storage_used_bytes = 0;
+
+update public.developer_profiles dp
+   set storage_used_bytes = coalesce((
+     select sum(g.storage_bytes)::bigint
+     from public.games g
+     where g.creator_id = dp.id
+   ), 0);
+
+select set_config('forgevyn.internal', 'off', true);
+
+create or replace function public.enforce_game_storage_quota()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  target_id   uuid;
+  old_bytes   bigint := 0;
+  new_bytes   bigint := 0;
+  delta       bigint := 0;
+  used_bytes  bigint;
+  limit_bytes bigint;
+  remaining   bigint;
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    old_bytes := coalesce(old.storage_bytes, 0);
+  end if;
+
+  if tg_op in ('INSERT', 'UPDATE') then
+    new_bytes := coalesce(new.storage_bytes, 0);
+  end if;
+
+  if tg_op = 'INSERT' then
+    target_id := new.creator_id;
+    delta := new_bytes;
+  elsif tg_op = 'DELETE' then
+    target_id := old.creator_id;
+    delta := -old_bytes;
+  elsif new.creator_id is distinct from old.creator_id then
+    perform set_config('forgevyn.internal', 'on', true);
+    update public.developer_profiles
+       set storage_used_bytes = greatest(storage_used_bytes - old_bytes, 0)
+     where id = old.creator_id;
+    perform set_config('forgevyn.internal', 'off', true);
+
+    target_id := new.creator_id;
+    delta := new_bytes;
+  else
+    target_id := new.creator_id;
+    delta := new_bytes - old_bytes;
+  end if;
+
+  select storage_used_bytes, storage_limit_bytes
+    into used_bytes, limit_bytes
+    from public.developer_profiles
+   where id = target_id
+   for update;
+
+  if not found then
+    raise exception 'Create your developer profile before publishing games.';
+  end if;
+
+  if used_bytes + delta > limit_bytes then
+    remaining := greatest(limit_bytes - used_bytes, 0);
+    raise exception 'Storage limit exceeded. You have % of % remaining.',
+      public.format_storage_size(remaining),
+      public.format_storage_size(limit_bytes)
+      using errcode = '54000';
+  end if;
+
+  if delta <> 0 then
+    perform set_config('forgevyn.internal', 'on', true);
+    update public.developer_profiles
+       set storage_used_bytes = greatest(used_bytes + delta, 0)
+     where id = target_id;
+    perform set_config('forgevyn.internal', 'off', true);
+  end if;
+
+  return null;
+end;
+$$;
+
+drop trigger if exists games_storage_quota on public.games;
+create trigger games_storage_quota
+  after insert or delete or update of game_code, thumbnail_url, asset_bytes, creator_id
+  on public.games
+  for each row execute function public.enforce_game_storage_quota();
 
 
 -- ---------------------------------------------------------------------------
