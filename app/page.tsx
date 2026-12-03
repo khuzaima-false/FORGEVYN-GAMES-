@@ -1,19 +1,35 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import {
   AlertTriangle,
   Bookmark,
+  CheckCircle2,
+  Flag,
   Gamepad2,
   Heart,
   Info,
+  Loader,
   Play,
   RotateCcw,
   Search,
   X,
 } from "lucide-react";
+import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
+import {
+  GameCrashFallback,
+  GameErrorBoundary,
+} from "@/components/game-error-boundary";
+import { injectCrashBridge, logGameCrash } from "@/lib/game-crash";
 
 /**
  * Discovery Feed
@@ -72,6 +88,31 @@ const GAMES_SELECT =
   "id, title, description, hashtags, thumbnail_url, game_code, aspect_ratio, ad_mode, likes_count, saves_count, created_at, creator:profiles!games_creator_id_fkey(username)";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
+
+const REPORT_REASONS = [
+  {
+    value: "broken",
+    label: "Broken / Won't Load",
+    hint: "It crashes, freezes, or never starts.",
+  },
+  {
+    value: "inappropriate",
+    label: "Inappropriate Content",
+    hint: "Adult content, hate, or another policy violation.",
+  },
+  {
+    value: "spam",
+    label: "Spam / Misleading",
+    hint: "Fake game, misleading title, or repeated spam.",
+  },
+  {
+    value: "other",
+    label: "Other",
+    hint: "Something else the moderators should know.",
+  },
+] as const;
+
+type ReportReason = (typeof REPORT_REASONS)[number]["value"];
 
 // Pure data fetch (no state) so it can be reused by the load effect and retry.
 function queryGames() {
@@ -140,6 +181,26 @@ function reactionErrorMessage(error: { code?: string; message?: string }): strin
   return "Couldn't update that just now. Please try again.";
 }
 
+function reportErrorMessage(error: { code?: string; message?: string }): string {
+  if (error.code === "42P01" || error.code === "PGRST205") {
+    return "Reporting isn't set up yet — run supabase/game-reports-crash-logs.sql in the Supabase SQL editor.";
+  }
+
+  if (error.code === "23503") {
+    return "That game is no longer available.";
+  }
+
+  if (error.code === "23514") {
+    return "Please choose a valid reason.";
+  }
+
+  if (error.code === "42501") {
+    return "You need to be signed in to report a game.";
+  }
+
+  return "Couldn't send the report just now. Please try again.";
+}
+
 export default function FeedPage() {
   const { user, openAuthModal } = useAuth();
 
@@ -148,6 +209,7 @@ export default function FeedPage() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [activeGame, setActiveGame] = useState<FeedGame | null>(null);
+  const [reportGame, setReportGame] = useState<FeedGame | null>(null);
 
   const [reactions, setReactions] = useState<ReactionSets | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -367,6 +429,25 @@ export default function FeedPage() {
     );
   };
 
+  function openReport(game: FeedGame) {
+    if (!user) {
+      openAuthModal("Sign in to report a game.");
+      return;
+    }
+
+    setReportGame(game);
+  }
+
+  function playNextGame() {
+    if (!activeGame) return;
+
+    const index = filtered.findIndex((game) => game.id === activeGame.id);
+    const next =
+      filtered.length > 1 ? filtered[(index + 1) % filtered.length] : null;
+
+    setActiveGame(next);
+  }
+
   return (
     <div className="flex flex-1 flex-col">
       <div className="mx-auto w-full max-w-7xl px-4 pt-8 sm:px-6 lg:px-8">
@@ -464,6 +545,7 @@ export default function FeedPage() {
                   onLike={() => toggleReaction("liked", game.id)}
                   onSave={() => toggleReaction("saved", game.id)}
                   onTag={toggleTag}
+                  onReport={() => openReport(game)}
                 />
               );
             })}
@@ -472,7 +554,22 @@ export default function FeedPage() {
       </section>
 
       {activeGame && (
-        <GamePlayer game={activeGame} onClose={() => setActiveGame(null)} />
+        <GamePlayer
+          key={activeGame.id}
+          game={activeGame}
+          userId={user?.id ?? null}
+          onClose={() => setActiveGame(null)}
+          onNext={playNextGame}
+        />
+      )}
+
+      {reportGame && (
+        <ReportModal
+          key={reportGame.id}
+          game={reportGame}
+          user={user}
+          onClose={() => setReportGame(null)}
+        />
       )}
     </div>
   );
@@ -488,6 +585,7 @@ function ShortsCard({
   onLike,
   onSave,
   onTag,
+  onReport,
 }: {
   game: FeedGame;
   liked: boolean;
@@ -498,6 +596,7 @@ function ShortsCard({
   onLike: () => void;
   onSave: () => void;
   onTag: (tag: string) => void;
+  onReport: () => void;
 }) {
   return (
     <article className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0b1424] shadow-2xl transition-colors hover:border-accent/30">
@@ -515,6 +614,17 @@ function ShortsCard({
       </div>
 
       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/10" />
+
+      <button
+        type="button"
+        onClick={onReport}
+        aria-label={`Report ${game.title}`}
+        title="Report this game"
+        className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/45 px-3 py-1.5 text-[11px] font-medium text-white/90 backdrop-blur-md transition-colors hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200"
+      >
+        <Flag className="h-3.5 w-3.5" />
+        Report
+      </button>
 
       <button
         type="button"
@@ -621,10 +731,97 @@ function ReactionButton({
   );
 }
 
-function GamePlayer({ game, onClose }: { game: FeedGame; onClose: () => void }) {
+function GamePlayer({
+  game,
+  userId,
+  onClose,
+  onNext,
+}: {
+  game: FeedGame;
+  userId: string | null;
+  onClose: () => void;
+  onNext: () => void;
+}) {
   const [ratioWidth, ratioHeight] = RATIOS[game.aspect_ratio] ?? [16, 9];
   const code = game.game_code.trim();
   const isUrl = /^(https?:)?\/\//i.test(code);
+
+  const [frameKey, setFrameKey] = useState(0);
+  const [frameError, setFrameError] = useState<string | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const loadedRef = useRef(false);
+  const loggedRef = useRef<Set<string>>(new Set());
+  const logCountRef = useRef(0);
+
+  function reloadFrame() {
+    setFrameError(null);
+    loadedRef.current = false;
+    loggedRef.current.clear();
+    logCountRef.current = 0;
+    setFrameKey((key) => key + 1);
+  }
+
+  // A cross-origin iframe will never tell us that its game is stuck, so use a
+  // generous load timeout as the fallback for URL games.
+  useEffect(() => {
+    if (!code || frameError) return;
+
+    const timer = window.setTimeout(() => {
+      if (loadedRef.current) return;
+
+      const message = "Game did not finish loading.";
+      void logGameCrash({ gameId: game.id, userId, message });
+      setFrameError(message);
+    }, 20000);
+
+    return () => window.clearTimeout(timer);
+  }, [code, frameError, frameKey, game.id, userId]);
+
+  // Raw HTML games carry the injected bridge; it forwards their uncaught
+  // errors and promise rejections here.
+  useEffect(() => {
+    if (!iframeRef.current) return;
+
+    function onMessage(event: MessageEvent) {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+
+      const data = event.data as {
+        source?: unknown;
+        type?: unknown;
+        message?: unknown;
+        stack?: unknown;
+      } | null;
+
+      if (!data || data.source !== "forgevyn-game" || data.type !== "crash") {
+        return;
+      }
+
+      if (logCountRef.current >= 5) return;
+
+      const message =
+        typeof data.message === "string" && data.message.trim()
+          ? data.message
+          : "Game runtime error";
+      const stack = typeof data.stack === "string" ? data.stack : null;
+      const signature = `${message}\n${stack ?? ""}`;
+
+      if (loggedRef.current.has(signature)) return;
+      loggedRef.current.add(signature);
+      logCountRef.current += 1;
+
+      void logGameCrash({ gameId: game.id, userId, message, stack });
+      setFrameError(message);
+    }
+
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [game.id, frameKey, userId]);
+
+  function reportLoadFailure() {
+    const message = "Game failed to load.";
+    void logGameCrash({ gameId: game.id, userId, message });
+    setFrameError(message);
+  }
 
   return (
     <div
@@ -672,23 +869,235 @@ function GamePlayer({ game, onClose }: { game: FeedGame; onClose: () => void }) 
           }}
           onClick={(event) => event.stopPropagation()}
         >
-          {code ? (
-            <iframe
-              key={game.id}
-              src={isUrl ? code : undefined}
-              srcDoc={isUrl ? undefined : code}
-              title={game.title}
-              className="h-full w-full border-0 bg-black"
-              allow="autoplay; fullscreen"
-              sandbox="allow-scripts allow-pointer-lock allow-popups allow-forms allow-modals"
-            />
-          ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-slate-400">
-              <Gamepad2 className="h-10 w-10" />
-              <p className="text-sm">This game has no playable build yet.</p>
-            </div>
-          )}
+          <GameErrorBoundary
+            key={game.id}
+            gameId={game.id}
+            userId={userId}
+            onReload={reloadFrame}
+            onNext={onNext}
+          >
+            {frameError ? (
+              <GameCrashFallback onReload={reloadFrame} onNext={onNext} />
+            ) : code ? (
+              <iframe
+                ref={iframeRef}
+                key={`${game.id}-${frameKey}`}
+                src={isUrl ? code : undefined}
+                srcDoc={isUrl ? undefined : injectCrashBridge(code)}
+                title={game.title}
+                className="h-full w-full border-0 bg-black"
+                allow="autoplay; fullscreen"
+                sandbox="allow-scripts allow-pointer-lock allow-popups allow-forms allow-modals"
+                onLoad={() => {
+                  loadedRef.current = true;
+                }}
+                onError={reportLoadFailure}
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-slate-400">
+                <Gamepad2 className="h-10 w-10" />
+                <p className="text-sm">This game has no playable build yet.</p>
+              </div>
+            )}
+          </GameErrorBoundary>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function ReportModal({
+  game,
+  user,
+  onClose,
+}: {
+  game: FeedGame;
+  user: User | null;
+  onClose: () => void;
+}) {
+  const [reason, setReason] = useState<ReportReason | null>(null);
+  const [details, setDetails] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Lock page scroll and close on Escape while the report sheet is open.
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!reason || submitting) return;
+
+    if (!user) {
+      setError("Please sign in to send a report.");
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+
+    try {
+      const { error: insertError } = await supabase
+        .from("game_reports")
+        .insert({
+          game_id: game.id,
+          reporter_id: user.id,
+          reason,
+          details: details.trim(),
+        });
+
+      if (insertError) {
+        setError(reportErrorMessage(insertError));
+        return;
+      }
+
+      setSent(true);
+    } catch {
+      setError("Couldn't send the report just now. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[110] flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="report-title"
+    >
+      <div
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#0b1424] p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2 id="report-title" className="text-lg font-semibold text-white">
+              Report game
+            </h2>
+            <p className="mt-1 truncate text-sm text-slate-400">{game.title}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close report form"
+            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {sent ? (
+          <div className="py-10 text-center">
+            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 text-accent">
+              <CheckCircle2 className="h-7 w-7" />
+            </span>
+            <h3 className="mt-4 text-lg font-semibold text-white">Report sent</h3>
+            <p className="mx-auto mt-1 max-w-xs text-sm text-slate-400">
+              Thanks — our moderators will review this game.
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-6 flex h-11 w-full items-center justify-center rounded-xl bg-accent text-sm font-semibold text-[#04120a] transition hover:brightness-110"
+            >
+              Done
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+            <fieldset>
+              <legend className="text-xs font-medium text-slate-400">
+                What&apos;s wrong?
+              </legend>
+              <div className="mt-2 space-y-2">
+                {REPORT_REASONS.map((option) => (
+                  <label
+                    key={option.value}
+                    className={`flex cursor-pointer gap-3 rounded-xl border p-3.5 transition-colors ${
+                      reason === option.value
+                        ? "border-accent/60 bg-accent/10"
+                        : "border-white/[0.08] bg-white/[0.03] hover:border-white/20"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="report-reason"
+                      value={option.value}
+                      checked={reason === option.value}
+                      onChange={() => setReason(option.value)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#22c55e]"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-white">
+                        {option.label}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-400">
+                        {option.hint}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <label className="block">
+              <span className="flex items-center justify-between text-xs font-medium text-slate-400">
+                <span>Details (optional)</span>
+                <span>{details.length}/1000</span>
+              </span>
+              <textarea
+                value={details}
+                onChange={(event) => setDetails(event.target.value)}
+                maxLength={1000}
+                rows={3}
+                placeholder="What happened? Include steps if it helps."
+                className="mt-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-black/30 px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
+              />
+            </label>
+
+            {error && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <p>{error}</p>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!reason || submitting}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-[#04120a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:brightness-100"
+            >
+              {submitting ? (
+                <>
+                  <Loader className="h-4 w-4 animate-spin" />
+                  Sending…
+                </>
+              ) : (
+                <>
+                  <Flag className="h-4 w-4" />
+                  Send report
+                </>
+              )}
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );
