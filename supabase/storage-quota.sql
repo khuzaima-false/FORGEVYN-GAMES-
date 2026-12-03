@@ -15,6 +15,12 @@ select set_config('forgevyn.internal', 'on', true);
 -- 1. Give every developer at least 5 GB (larger paid limits are preserved).
 -- ---------------------------------------------------------------------------
 alter table public.developer_profiles
+  add column if not exists storage_used_bytes bigint not null default 0
+    check (storage_used_bytes >= 0),
+  add column if not exists storage_limit_bytes bigint not null default 5368709120
+    check (storage_limit_bytes > 0);
+
+alter table public.developer_profiles
   alter column storage_limit_bytes set default 5368709120;
 
 update public.developer_profiles

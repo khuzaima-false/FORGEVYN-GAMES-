@@ -590,6 +590,12 @@ grant select, insert, delete on public.saved_games to authenticated;
 -- ---------------------------------------------------------------------------
 
 -- Existing projects created before the quota need the generated column added.
+alter table public.developer_profiles
+  add column if not exists storage_used_bytes bigint not null default 0
+    check (storage_used_bytes >= 0),
+  add column if not exists storage_limit_bytes bigint not null default 5368709120
+    check (storage_limit_bytes > 0);
+
 alter table public.games
   add column if not exists asset_bytes bigint not null default 0
   check (asset_bytes >= 0);
