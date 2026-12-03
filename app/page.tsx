@@ -69,7 +69,7 @@ const RATIOS: Record<string, [number, number]> = {
 };
 
 const GAMES_SELECT =
-  "id, title, description, hashtags, thumbnail_url, game_code, aspect_ratio, ad_mode, likes_count, saves_count, created_at, creator:profiles(username)";
+  "id, title, description, hashtags, thumbnail_url, game_code, aspect_ratio, ad_mode, likes_count, saves_count, created_at, creator:profiles!games_creator_id_fkey(username)";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
