@@ -525,7 +525,7 @@ function ShortsCard({
         <Play className="h-6 w-6 fill-current" />
       </button>
 
-      <div className="absolute bottom-5 right-3 flex flex-col items-center gap-4">
+      <div className="absolute bottom-5 right-3 z-10 flex flex-col items-center gap-4">
         <ReactionButton
           active={liked}
           tone="rose"
