@@ -8,8 +8,17 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Gamepad2, Loader, Lock, LogOut, Mail, X } from "lucide-react";
+import {
+  Gamepad2,
+  Loader,
+  Lock,
+  LogOut,
+  Mail,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 
@@ -383,6 +392,31 @@ export function AuthForm({
 export function HeaderAuth() {
   const { user, loading, openAuthModal, signOut } = useAuth();
   const router = useRouter();
+  const userId = user?.id;
+  const [isModerator, setIsModerator] = useState(false);
+
+  useEffect(() => {
+    if (!userId) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function checkModerator() {
+      try {
+        const { data, error } = await supabase.rpc("is_moderator");
+        if (!cancelled) setIsModerator(!error && Boolean(data));
+      } catch {
+        if (!cancelled) setIsModerator(false);
+      }
+    }
+
+    void checkModerator();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   if (loading) {
     return (
@@ -414,6 +448,17 @@ export function HeaderAuth() {
 
   return (
     <div className="flex shrink-0 items-center gap-2">
+      {userId && isModerator && (
+        <Link
+          href="/moderation"
+          aria-label="Open moderation inbox"
+          title="Moderation inbox"
+          className="flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-2.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-400/20 sm:px-3"
+        >
+          <ShieldCheck className="h-4 w-4" />
+          <span className="hidden sm:inline">Moderation</span>
+        </Link>
+      )}
       <span className="hidden max-w-[140px] truncate rounded-xl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent sm:block">
         @{username}
       </span>

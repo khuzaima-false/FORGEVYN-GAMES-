@@ -791,6 +791,181 @@ create policy "game_reports_read_own"
 
 
 -- ---------------------------------------------------------------------------
+-- 13. MODERATION  (reports inbox, game bans, developer email warnings)
+--     Standalone one-time script: supabase/moderation.sql
+-- ---------------------------------------------------------------------------
+create table if not exists public.moderators (
+  user_id    uuid primary key references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+alter table public.moderators enable row level security;
+revoke all on public.moderators from anon, authenticated;
+
+create or replace function public.is_moderator()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+      from public.moderators
+     where user_id = auth.uid()
+  );
+$$;
+
+revoke all on function public.is_moderator() from public;
+grant execute on function public.is_moderator() to anon, authenticated;
+
+alter table public.games
+  add column if not exists is_banned boolean not null default false;
+
+alter table public.games
+  add column if not exists banned_at timestamptz;
+
+alter table public.games
+  add column if not exists banned_reason text not null default '';
+
+do $$
+begin
+  if not exists (
+    select 1
+      from pg_constraint
+     where conname = 'games_banned_reason_length'
+       and conrelid = 'public.games'::regclass
+  ) then
+    alter table public.games
+      add constraint games_banned_reason_length
+      check (char_length(banned_reason) <= 1000);
+  end if;
+end;
+$$;
+
+create index if not exists games_banned_idx
+  on public.games (created_at desc) where is_banned;
+
+create index if not exists games_feed_active_idx
+  on public.games (created_at desc) where is_published and not is_banned;
+
+-- Moderators can see every game, including drafts and banned games.
+drop policy if exists "games_read_moderator" on public.games;
+create policy "games_read_moderator"
+  on public.games for select
+  to authenticated
+  using (public.is_moderator());
+
+-- Banned games disappear from the public feed. Their creator can still see
+-- them, and moderators can still review/restore them.
+drop policy if exists "games_hide_banned" on public.games;
+create policy "games_hide_banned"
+  on public.games
+  as restrictive
+  for select
+  to anon, authenticated
+  using (
+    not is_banned
+    or creator_id = auth.uid()
+    or public.is_moderator()
+  );
+
+-- Moderators can ban or restore any game.
+drop policy if exists "games_update_moderator" on public.games;
+create policy "games_update_moderator"
+  on public.games for update
+  to authenticated
+  using (public.is_moderator())
+  with check (public.is_moderator());
+
+-- Moderators can read every report and move it through the workflow.
+grant update on public.game_reports to authenticated;
+
+drop policy if exists "game_reports_read_moderator" on public.game_reports;
+create policy "game_reports_read_moderator"
+  on public.game_reports for select
+  to authenticated
+  using (public.is_moderator());
+
+drop policy if exists "game_reports_update_moderator" on public.game_reports;
+create policy "game_reports_update_moderator"
+  on public.game_reports for update
+  to authenticated
+  using (public.is_moderator())
+  with check (public.is_moderator());
+
+create table if not exists public.moderation_actions (
+  id            uuid primary key default gen_random_uuid(),
+  moderator_id  uuid references public.profiles (id) on delete set null,
+  game_id       uuid references public.games (id) on delete set null,
+  report_id     uuid references public.game_reports (id) on delete set null,
+  action        text not null
+                check (action in (
+                  'ban', 'unban', 'warn',
+                  'reviewing', 'resolved', 'dismissed'
+                )),
+  note          text not null default ''
+                check (char_length(note) <= 4000),
+  email_sent    boolean not null default false,
+  created_at    timestamptz not null default now()
+);
+
+create index if not exists moderation_actions_created_idx
+  on public.moderation_actions (created_at desc);
+
+create index if not exists moderation_actions_game_idx
+  on public.moderation_actions (game_id, created_at desc);
+
+alter table public.moderation_actions enable row level security;
+
+revoke all on public.moderation_actions from anon, authenticated;
+grant select, insert on public.moderation_actions to authenticated;
+
+drop policy if exists "moderation_actions_read_moderator" on public.moderation_actions;
+create policy "moderation_actions_read_moderator"
+  on public.moderation_actions for select
+  to authenticated
+  using (public.is_moderator());
+
+drop policy if exists "moderation_actions_insert_moderator" on public.moderation_actions;
+create policy "moderation_actions_insert_moderator"
+  on public.moderation_actions for insert
+  to authenticated
+  with check (public.is_moderator() and moderator_id = auth.uid());
+
+create or replace function public.get_moderator_target_email(target_user_id uuid)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  result text;
+begin
+  if not public.is_moderator() then
+    raise exception 'Moderator access required.' using errcode = '42501';
+  end if;
+
+  select email into result
+    from auth.users
+   where id = target_user_id;
+
+  return result;
+end;
+$$;
+
+revoke all on function public.get_moderator_target_email(uuid) from public;
+grant execute on function public.get_moderator_target_email(uuid) to authenticated;
+
+insert into public.moderators (user_id)
+select id
+  from public.profiles
+ where lower(username) = lower('KHUZ4IMA')
+on conflict (user_id) do nothing;
+
+
+-- ---------------------------------------------------------------------------
 -- Done. Sanity check (optional, run on its own):
 -- select tablename, policyname, cmd from pg_policies
 --  where schemaname = 'public' order by tablename, policyname;

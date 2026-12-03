@@ -120,6 +120,7 @@ function queryGames() {
     .from("games")
     .select(GAMES_SELECT)
     .eq("is_published", true)
+    .eq("is_banned", false)
     .order("created_at", { ascending: false });
 }
 
