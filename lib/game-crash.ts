@@ -87,12 +87,20 @@ const CRASH_BRIDGE = `<script>
  * markup intact and works inside the existing sandbox (no allow-same-origin).
  */
 export function injectCrashBridge(html: string): string {
-  if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${CRASH_BRIDGE}</head>`);
+  // Run before the game's own scripts so even an early head script is caught.
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(
+      /<head[^>]*>/i,
+      (match) => `${match}${CRASH_BRIDGE}`,
+    );
   }
 
   if (/<body[^>]*>/i.test(html)) {
     return html.replace(/<body[^>]*>/i, (match) => `${match}${CRASH_BRIDGE}`);
+  }
+
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `${CRASH_BRIDGE}</head>`);
   }
 
   if (/^<!doctype[^>]*>/i.test(html)) {
