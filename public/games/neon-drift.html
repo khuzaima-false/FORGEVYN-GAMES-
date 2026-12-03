@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Neon Drift — ForgeVyn</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 50% 0%, #0b1727 0%, #05070f 55%, #03040a 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #e2e8f0;
+  }
+  #stage {
+    position: relative;
+    width: min(100vw, calc(100dvh * 9 / 16));
+    aspect-ratio: 9 / 16;
+    overflow: hidden;
+    background: #060913;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    outline: none;
+  }
+  @media (min-aspect-ratio: 10/16) {
+    #stage {
+      border-radius: 26px;
+      box-shadow: 0 30px 90px -24px rgba(34, 197, 94, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.07);
+    }
+  }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  #hud {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 5% 6% 0;
+    pointer-events: none;
+    z-index: 2;
+    text-transform: uppercase;
+    letter-spacing: 0.18em;
+    font-size: clamp(8px, 1.9vmin, 11px);
+    font-weight: 600;
+    color: rgba(226, 232, 240, 0.6);
+  }
+  #hud b {
+    display: block;
+    margin-top: 4px;
+    font-size: clamp(17px, 4.2vmin, 24px);
+    letter-spacing: 0.02em;
+    color: #f0fdf4;
+    text-shadow: 0 0 18px rgba(34, 197, 94, 0.55);
+  }
+  #hud .right { text-align: right; }
+  #hud .right b { color: #4ade80; }
+
+  #overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    padding: 9%;
+    text-align: center;
+    cursor: pointer;
+    background:
+      radial-gradient(120% 70% at 50% 0%, rgba(34, 197, 94, 0.14), transparent 55%),
+      linear-gradient(180deg, rgba(3, 6, 15, 0.7), rgba(3, 6, 15, 0.94));
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    transition: opacity 0.25s ease;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+
+  .eyebrow {
+    margin: 0 0 14px;
+    font-size: clamp(8px, 1.9vmin, 11px);
+    font-weight: 700;
+    letter-spacing: 0.42em;
+    text-transform: uppercase;
+    color: #4ade80;
+    text-shadow: 0 0 18px rgba(34, 197, 94, 0.6);
+  }
+  #title {
+    margin: 0;
+    font-size: clamp(34px, 13.5vmin, 72px);
+    font-weight: 900;
+    line-height: 0.92;
+    letter-spacing: 0.015em;
+    text-transform: uppercase;
+    background: linear-gradient(180deg, #f0fdf4 8%, #4ade80 52%, #16a34a 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 0 28px rgba(34, 197, 94, 0.5));
+  }
+  #tagline {
+    margin: 18px 0 0;
+    font-size: clamp(12px, 2.7vmin, 15px);
+    line-height: 1.55;
+    color: rgba(226, 232, 240, 0.78);
+  }
+  #tagline strong { color: #4ade80; font-weight: 800; }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 7px;
+    margin: 20px 0 0;
+  }
+  .chips span {
+    padding: 7px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.045);
+    font-size: clamp(9px, 2vmin, 11px);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: rgba(226, 232, 240, 0.72);
+  }
+
+  #action {
+    margin-top: 26px;
+    padding: 14px 34px;
+    border: 0;
+    border-radius: 999px;
+    background: #22c55e;
+    color: #04120a;
+    font-family: inherit;
+    font-size: clamp(13px, 2.9vmin, 16px);
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    box-shadow: 0 0 34px -4px rgba(34, 197, 94, 0.85), 0 12px 30px -12px rgba(0, 0, 0, 0.9);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  #action:hover { transform: translateY(-1px) scale(1.02); box-shadow: 0 0 46px -2px rgba(34, 197, 94, 0.95); }
+  #action:active { transform: scale(0.98); }
+
+  .hint {
+    margin: 16px 0 0;
+    font-size: clamp(9px, 2vmin, 11px);
+    letter-spacing: 0.04em;
+    color: rgba(148, 163, 184, 0.7);
+  }
+</style>
+</head>
+<body>
+<div id="stage" tabindex="0">
+  <canvas id="game" aria-label="Neon Drift play area"></canvas>
+
+  <div id="hud">
+    <div>Score<b id="score">0</b></div>
+    <div class="right">Best<b id="best">0</b></div>
+  </div>
+
+  <div id="overlay">
+    <p class="eyebrow" id="eyebrow">ForgeVyn · Test Build</p>
+    <h1 id="title">Neon Drift</h1>
+    <p id="tagline">Dodge the falling blocks.<br />Collect the green orbs.</p>
+    <div class="chips"><span>&larr; &rarr;</span><span>A · D</span><span>Drag</span></div>
+    <button id="action" type="button">Start game</button>
+    <p class="hint" id="hint">Click the game, then use arrow keys or drag.</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const stage = document.getElementById("stage");
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const overlay = document.getElementById("overlay");
+  const eyebrow = document.getElementById("eyebrow");
+  const title = document.getElementById("title");
+  const tagline = document.getElementById("tagline");
+  const actionBtn = document.getElementById("action");
+  const hint = document.getElementById("hint");
+  const scoreEl = document.getElementById("score");
+  const bestEl = document.getElementById("best");
+
+  let W = 360;
+  let H = 640;
+  let DPR = 1;
+  let stars = [];
+
+  const state = {
+    mode: "ready",
+    clock: 0,
+    t: 0,
+    score: 0,
+    best: 0,
+    shipX: 0,
+    shipY: 0,
+    pointerX: null,
+    left: false,
+    right: false,
+    hazards: [],
+    orbs: [],
+    particles: [],
+    spawn: 0,
+    orbSpawn: 0,
+    shake: 0,
+    flash: 0,
+    overlayAt: 0,
+  };
+
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const rand = (a, b) => a + Math.random() * (b - a);
+
+  function updateHud() {
+    const s = String(Math.floor(state.score));
+    const b = String(state.best);
+    if (scoreEl.textContent !== s) scoreEl.textContent = s;
+    if (bestEl.textContent !== b) bestEl.textContent = b;
+  }
+
+  function resize() {
+    const rect = stage.getBoundingClientRect();
+    const prevW = W;
+    const prevH = H;
+    W = Math.max(1, rect.width);
+    H = Math.max(1, rect.height);
+    state.shipY = H * 0.82;
+
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    if (state.mode === "playing" && prevW > 1 && prevH > 1) {
+      const sx = W / prevW;
+      const sy = H / prevH;
+      state.shipX *= sx;
+      for (const h of state.hazards) {
+        h.x *= sx; h.y *= sy; h.w *= sx; h.h *= sy; h.vy *= sy;
+      }
+      for (const o of state.orbs) {
+        o.x *= sx; o.y *= sy; o.r *= sx; o.vy *= sy;
+      }
+    } else if (state.mode !== "playing") {
+      state.shipX = W / 2;
+    }
+
+    stars = Array.from({ length: 44 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: rand(0.5, 1.7) * Math.max(0.7, W / 420),
+      speed: rand(0.008, 0.035),
+      alpha: rand(0.15, 0.55),
+    }));
+
+    draw();
+  }
+
+  function showOverlay() {
+    const over = state.mode === "over";
+    eyebrow.textContent = over ? "Run complete" : "ForgeVyn · Test Build";
+    title.textContent = over ? "Game Over" : "Neon Drift";
+    if (over) {
+      tagline.innerHTML =
+        "Score <strong>" + Math.floor(state.score) + "</strong><br />Best <strong>" + state.best + "</strong>";
+      actionBtn.textContent = "Play again";
+      hint.textContent = "Press Space or tap Play again";
+    } else {
+      tagline.innerHTML = "Dodge the falling blocks.<br />Collect the green orbs.";
+      actionBtn.textContent = "Start game";
+      hint.textContent = "Click the game, then use arrow keys or drag.";
+    }
+    state.overlayAt = performance.now() + 350;
+    overlay.classList.remove("hidden");
+  }
+
+  function startGame() {
+    if (state.mode === "playing") return;
+    state.mode = "playing";
+    state.t = 0;
+    state.score = 0;
+    state.left = false;
+    state.right = false;
+    state.pointerX = null;
+    state.hazards = [];
+    state.orbs = [];
+    state.particles = [];
+    state.spawn = 0.75;
+    state.orbSpawn = 1.6;
+    state.shake = 0;
+    state.flash = 0;
+    state.shipX = W / 2;
+    overlay.classList.add("hidden");
+    updateHud();
+    try { stage.focus(); } catch (err) { /* ignore */ }
+  }
+
+  function burst(x, y, color, count, speed) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const v = rand(speed * 0.2, speed);
+      const life = rand(0.35, 0.85);
+      state.particles.push({
+        x: x,
+        y: y,
+        vx: Math.cos(angle) * v,
+        vy: Math.sin(angle) * v - speed * 0.12,
+        gravity: 560,
+        life: life,
+        max: life,
+        size: rand(W * 0.004, W * 0.011),
+        color: color,
+      });
+    }
+  }
+
+  function die() {
+    state.mode = "over";
+    state.best = Math.max(state.best, Math.floor(state.score));
+    state.shake = 1;
+    state.flash = 0.8;
+    burst(state.shipX, state.shipY, "#22c55e", 24, 250);
+    burst(state.shipX, state.shipY, "#f43f5e", 12, 190);
+    updateHud();
+    window.setTimeout(function () {
+      if (state.mode === "over") showOverlay();
+    }, 450);
+  }
+
+  function spawnHazard() {
+    const size = W * rand(0.1, 0.19);
+    const margin = W * 0.06;
+    const x = margin + size / 2 + Math.random() * Math.max(1, W - margin * 2 - size);
+    const fall = H * rand(0.3, 0.42) * (1 + Math.min(0.9, state.t * 0.013));
+    state.hazards.push({
+      x: x,
+      y: -size * 0.8,
+      w: size,
+      h: size * rand(0.8, 1.15),
+      vy: fall,
+      tone: Math.random() < 0.22 ? 1 : 0,
+    });
+  }
+
+  function spawnOrb() {
+    const r = W * 0.034;
+    const margin = W * 0.12;
+    state.orbs.push({
+      x: margin + Math.random() * Math.max(1, W - margin * 2),
+      y: -r * 2,
+      r: r,
+      vy: H * rand(0.22, 0.28),
+      phase: Math.random() * 6.28,
+      dead: false,
+    });
+  }
+
+  function update(dt) {
+    state.clock += dt;
+
+    for (const s of stars) {
+      s.y += s.speed * dt * (state.mode === "playing" ? 1 : 0.3);
+      if (s.y > 1.03) {
+        s.y = -0.03;
+        s.x = Math.random();
+      }
+    }
+
+    if (state.mode === "playing") {
+      state.t += dt;
+      state.score += dt * 9;
+
+      const speed = W * 1.5;
+      let dir = 0;
+      if (state.left) dir -= 1;
+      if (state.right) dir += 1;
+      if (dir !== 0) {
+        state.pointerX = null;
+        state.shipX += dir * speed * dt;
+      } else if (state.pointerX !== null) {
+        state.shipX += (state.pointerX - state.shipX) * Math.min(1, dt * 14);
+      }
+      state.shipX = clamp(state.shipX, W * 0.09, W * 0.91);
+
+      state.spawn -= dt;
+      if (state.spawn <= 0) {
+        spawnHazard();
+        if (state.t > 24 && Math.random() < 0.3) spawnHazard();
+        state.spawn = Math.max(0.24, 0.8 - state.t * 0.012) * rand(0.85, 1.2);
+      }
+
+      state.orbSpawn -= dt;
+      if (state.orbSpawn <= 0) {
+        spawnOrb();
+        state.orbSpawn = rand(2, 3.4);
+      }
+
+      for (const h of state.hazards) h.y += h.vy * dt;
+      state.hazards = state.hazards.filter((h) => h.y - h.h / 2 < H + 12);
+
+      for (const o of state.orbs) o.y += o.vy * dt;
+      state.orbs = state.orbs.filter((o) => !o.dead && o.y - o.r < H + 12);
+
+      const shipW = W * 0.15;
+      const shipH = shipW * 1.15;
+      const halfW = shipW * 0.3;
+      const halfH = shipH * 0.38;
+
+      for (const h of state.hazards) {
+        if (
+          Math.abs(h.x - state.shipX) < h.w * 0.42 + halfW &&
+          Math.abs(h.y - state.shipY) < h.h * 0.42 + halfH
+        ) {
+          die();
+          break;
+        }
+      }
+
+      if (state.mode === "playing") {
+        for (const o of state.orbs) {
+          if (!o.dead && Math.hypot(o.x - state.shipX, o.y - state.shipY) < o.r * 1.5 + halfW) {
+            o.dead = true;
+            state.score += 25;
+            burst(o.x, o.y, "#4ade80", 10, 150);
+          }
+        }
+        state.orbs = state.orbs.filter((o) => !o.dead);
+      }
+
+      updateHud();
+    }
+
+    for (const p of state.particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      p.life -= dt;
+    }
+    state.particles = state.particles.filter((p) => p.life > 0);
+
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 2.2);
+    if (state.flash > 0) state.flash = Math.max(0, state.flash - dt * 2.6);
+  }
+
+  function roundedPath(x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
+
+  function drawShip() {
+    const shipW = W * 0.15;
+    const shipH = shipW * 1.15;
+    const y = state.shipY + (state.mode === "ready" ? Math.sin(state.clock * 2) * H * 0.006 : 0);
+
+    ctx.save();
+    ctx.translate(state.shipX, y);
+
+    const flicker = Math.sin(state.clock * 32) * 0.16 + 1;
+    const flame = shipH * 0.5 * flicker;
+    const flameGrad = ctx.createLinearGradient(0, shipH * 0.2, 0, shipH * 0.2 + flame);
+    flameGrad.addColorStop(0, "rgba(187,247,208,0.9)");
+    flameGrad.addColorStop(0.4, "rgba(34,197,94,0.55)");
+    flameGrad.addColorStop(1, "rgba(34,197,94,0)");
+    ctx.fillStyle = flameGrad;
+    ctx.beginPath();
+    ctx.moveTo(-shipW * 0.2, shipH * 0.22);
+    ctx.quadraticCurveTo(0, shipH * 0.22 + flame, shipW * 0.2, shipH * 0.22);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowColor = "rgba(34,197,94,0.85)";
+    ctx.shadowBlur = W * 0.05;
+    const body = ctx.createLinearGradient(0, -shipH * 0.55, 0, shipH * 0.35);
+    body.addColorStop(0, "#f0fdf4");
+    body.addColorStop(0.35, "#4ade80");
+    body.addColorStop(1, "#0f766e");
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(0, -shipH * 0.58);
+    ctx.lineTo(shipW * 0.5, shipH * 0.34);
+    ctx.lineTo(0, shipH * 0.16);
+    ctx.lineTo(-shipW * 0.5, shipH * 0.34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(240,253,244,0.85)";
+    ctx.lineWidth = Math.max(1, W * 0.0035);
+    ctx.stroke();
+
+    const cockpit = ctx.createRadialGradient(0, -shipH * 0.1, 0, 0, -shipH * 0.1, shipW * 0.16);
+    cockpit.addColorStop(0, "#ffffff");
+    cockpit.addColorStop(1, "rgba(34,197,94,0.4)");
+    ctx.fillStyle = cockpit;
+    ctx.beginPath();
+    ctx.ellipse(0, -shipH * 0.1, shipW * 0.13, shipH * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawHazard(h) {
+    const r = Math.min(h.w, h.h) * 0.22;
+    ctx.save();
+    ctx.shadowColor = h.tone ? "rgba(251,146,60,0.75)" : "rgba(244,63,94,0.75)";
+    ctx.shadowBlur = W * 0.045;
+    const fill = ctx.createLinearGradient(0, h.y - h.h / 2, 0, h.y + h.h / 2);
+    if (h.tone) {
+      fill.addColorStop(0, "#fdba74");
+      fill.addColorStop(1, "#c2410c");
+    } else {
+      fill.addColorStop(0, "#fb7185");
+      fill.addColorStop(1, "#be123c");
+    }
+    ctx.fillStyle = fill;
+    roundedPath(h.x - h.w / 2, h.y - h.h / 2, h.w, h.h, r);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(255,241,242,0.55)";
+    ctx.lineWidth = Math.max(1, W * 0.003);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255,255,255,0.28)";
+    ctx.lineWidth = Math.max(1, W * 0.006);
+    ctx.beginPath();
+    ctx.moveTo(h.x - h.w * 0.24, h.y + h.h * 0.16);
+    ctx.lineTo(h.x + h.w * 0.24, h.y - h.h * 0.16);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawOrb(o) {
+    const pulse = 1 + Math.sin(state.clock * 4 + o.phase) * 0.12;
+    const r = o.r * pulse;
+    ctx.save();
+    const halo = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, r * 2.6);
+    halo.addColorStop(0, "rgba(240,253,244,0.95)");
+    halo.addColorStop(0.35, "rgba(74,222,128,0.55)");
+    halo.addColorStop(1, "rgba(34,197,94,0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, r * 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowColor = "rgba(34,197,94,0.9)";
+    ctx.shadowBlur = W * 0.035;
+    ctx.fillStyle = "#22c55e";
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(240,253,244,0.95)";
+    ctx.beginPath();
+    ctx.arc(o.x - r * 0.25, o.y - r * 0.3, r * 0.32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawParticles() {
+    for (const p of state.particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function draw() {
+    ctx.save();
+    if (state.shake > 0) {
+      const mag = state.shake * W * 0.02;
+      ctx.translate(rand(-mag, mag), rand(-mag, mag));
+    }
+
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, "#081422");
+    bg.addColorStop(0.55, "#060913");
+    bg.addColorStop(1, "#02040a");
+    ctx.fillStyle = bg;
+    ctx.fillRect(-30, -30, W + 60, H + 60);
+
+    const glow = ctx.createRadialGradient(W / 2, -H * 0.05, 0, W / 2, -H * 0.05, H * 0.75);
+    glow.addColorStop(0, "rgba(34,197,94,0.16)");
+    glow.addColorStop(1, "rgba(34,197,94,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H * 0.8);
+
+    ctx.strokeStyle = "rgba(34,197,94,0.055)";
+    ctx.lineWidth = Math.max(1, W * 0.0017);
+    for (let i = 1; i < 6; i++) {
+      const x = (W * i) / 6;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    const gap = H / 13;
+    const offset = (state.clock * 30) % gap;
+    for (let y = offset - gap; y < H; y += gap) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    for (const s of stars) {
+      ctx.globalAlpha = s.alpha;
+      ctx.fillStyle = "#bbf7d0";
+      ctx.beginPath();
+      ctx.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    for (const o of state.orbs) drawOrb(o);
+    for (const h of state.hazards) drawHazard(h);
+    drawParticles();
+    drawShip();
+
+    const vignette = ctx.createRadialGradient(
+      W / 2, H * 0.52, Math.min(W, H) * 0.2,
+      W / 2, H * 0.52, Math.max(W, H) * 0.72
+    );
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(0,0,0,0.55)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+
+    if (state.flash > 0) {
+      ctx.fillStyle = "rgba(244,63,94," + (state.flash * 0.35) + ")";
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    ctx.restore();
+  }
+
+  let last = 0;
+  function frame(now) {
+    if (!last) last = now;
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  if ("ResizeObserver" in window) {
+    new ResizeObserver(function () { resize(); }).observe(stage);
+  } else {
+    window.addEventListener("resize", resize);
+  }
+  window.addEventListener("orientationchange", function () {
+    window.setTimeout(resize, 150);
+  });
+
+  overlay.addEventListener("click", function () {
+    if (state.mode !== "playing" && performance.now() >= state.overlayAt) startGame();
+  });
+
+  actionBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (state.mode !== "playing" && performance.now() >= state.overlayAt) startGame();
+  });
+
+  window.addEventListener("keydown", function (e) {
+    const key = e.key;
+    if (key === "ArrowLeft" || key === "a" || key === "A") {
+      state.left = true;
+      if (state.mode === "playing") e.preventDefault();
+    } else if (key === "ArrowRight" || key === "d" || key === "D") {
+      state.right = true;
+      if (state.mode === "playing") e.preventDefault();
+    } else if (key === " " || key === "Enter" || key === "Spacebar") {
+      if (state.mode !== "playing") {
+        e.preventDefault();
+        if (performance.now() >= state.overlayAt) startGame();
+      } else if (key === " ") {
+        e.preventDefault();
+      }
+    }
+  });
+
+  window.addEventListener("keyup", function (e) {
+    const key = e.key;
+    if (key === "ArrowLeft" || key === "a" || key === "A") state.left = false;
+    if (key === "ArrowRight" || key === "d" || key === "D") state.right = false;
+  });
+
+  window.addEventListener("blur", function () {
+    state.left = false;
+    state.right = false;
+  });
+
+  function toStageX(e) {
+    const rect = stage.getBoundingClientRect();
+    return clamp(e.clientX - rect.left, 0, W);
+  }
+
+  stage.addEventListener("pointerdown", function (e) {
+    if (state.mode === "playing") {
+      state.pointerX = toStageX(e);
+      try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      e.preventDefault();
+    }
+  });
+
+  stage.addEventListener("pointermove", function (e) {
+    if (state.mode !== "playing") return;
+    if (e.pointerType === "mouse" && e.buttons === 0) return;
+    state.pointerX = toStageX(e);
+  });
+
+  stage.addEventListener("pointerup", function (e) {
+    if (state.mode === "playing" && e.pointerType !== "mouse") state.pointerX = null;
+  });
+
+  window.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+  requestAnimationFrame(frame);
+  updateHud();
+})();
+</script>
+</body>
+</html>
