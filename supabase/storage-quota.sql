@@ -10,6 +10,9 @@ begin;
 -- The migration itself is a trusted server-side change.
 select set_config('forgevyn.internal', 'on', true);
 
+-- Remove the old guard while the quotas are rewritten; it is recreated below.
+drop trigger if exists developer_profiles_protect on public.developer_profiles;
+
 
 -- ---------------------------------------------------------------------------
 -- 1. Give every developer at least 5 GB (larger paid limits are preserved).
