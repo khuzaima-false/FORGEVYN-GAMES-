@@ -8,8 +8,8 @@
 -- This script also creates public.game_reports if you have not run
 -- supabase/game-reports-crash-logs.sql yet.
 --
--- After running, the owner profile @KHUZ4IMA is added as a moderator at the
--- bottom of this file. Change that username if needed, then open /moderation.
+-- After running, the owner profile @khuzaima_the_builder is added as a moderator
+-- at the bottom of this file. Change that username if needed, then open /moderation.
 --
 -- Email warnings need these server-side variables (never commit them):
 --   RESEND_API_KEY       = re_...
@@ -258,7 +258,7 @@ grant execute on function public.get_moderator_target_email(uuid) to authenticat
 insert into public.moderators (user_id)
 select id
   from public.profiles
- where lower(username) = lower('KHUZ4IMA')
+ where lower(username) = lower('khuzaima_the_builder')
 on conflict (user_id) do nothing;
 
 -- Add another moderator:

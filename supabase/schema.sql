@@ -961,7 +961,7 @@ grant execute on function public.get_moderator_target_email(uuid) to authenticat
 insert into public.moderators (user_id)
 select id
   from public.profiles
- where lower(username) = lower('KHUZ4IMA')
+ where lower(username) = lower('khuzaima_the_builder')
 on conflict (user_id) do nothing;
 
 
