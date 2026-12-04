@@ -3,21 +3,20 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
   Gamepad2,
   HardDrive,
   ImagePlus,
   Layers,
   Loader,
-  Lock,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash,
   Zap,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
+import { DeveloperRequiredCard } from "@/components/developer-required-card";
 import {
   FREE_STORAGE_LIMIT_BYTES,
   formatStorage,
@@ -26,21 +25,14 @@ import {
 } from "@/lib/storage";
 
 /**
- * AI Game Studio
- * UI for describing and configuring a game before generation:
- * - Prompt command box, title and hashtags
- * - 5 GB storage quota pulled live from the developer profile
- * - Aspect ratio + ad placement (Option 1 / Option 2) selection
- * - Thumbnail asset picker (counts toward the storage quota)
- * - Safety compliance checkboxes that gate the Generate button
+ * AI Game Studio — developer-only.
  *
- * The Generate button is intentionally a stub until an AI provider is wired up.
+ * A signed-in player without a developer_profiles row cannot use this page at
+ * all. The developer account unlocks the Studio, publishing, storage and dev
+ * settings.
+ *
+ * The Generate button is still a stub until an AI provider is wired up.
  */
-
-type StudioProfile = {
-  username: string;
-  tier: string;
-};
 
 const TIER_LABELS: Record<string, string> = {
   free: "Free",
@@ -90,15 +82,13 @@ const INPUT_CLASS =
   "w-full rounded-xl border border-white/[0.08] bg-black/30 px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30";
 
 export default function StudioPage() {
-  const { user, loading: authLoading, openAuthModal } = useAuth();
-
-  const [profile, setProfile] = useState<StudioProfile | null>(null);
-  const [profileError, setProfileError] = useState<string | null>(null);
-
-  // Publishing is gated on a developer_profiles row (/developer/register).
-  const [developerGate, setDeveloperGate] = useState<
-    "loading" | "missing" | "ready"
-  >("loading");
+  const {
+    user,
+    loading: authLoading,
+    developer,
+    developerLoading,
+    openAuthModal,
+  } = useAuth();
 
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -113,78 +103,8 @@ export default function StudioPage() {
     playable: false,
   });
   const [showNotice, setShowNotice] = useState(false);
-  const [storage, setStorage] = useState({
-    used: 0,
-    limit: FREE_STORAGE_LIMIT_BYTES,
-  });
   const [storageError, setStorageError] = useState<string | null>(null);
   const [thumbnailBytes, setThumbnailBytes] = useState(0);
-
-  // Loads (and reloads) the creator profile whenever auth state changes,
-  // so signing in through the auth modal unlocks the Studio instantly.
-  useEffect(() => {
-    if (!user) return;
-
-    const userId = user.id;
-    let cancelled = false;
-
-    async function load() {
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("username, tier")
-        .eq("id", userId)
-        .single();
-
-      if (cancelled) return;
-
-      if (error || !data) {
-        setProfileError(error?.message ?? "Creator profile not found.");
-        return;
-      }
-
-      setProfile(data as StudioProfile);
-    }
-
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
-
-  // Requirement: a developer_profiles row must exist before anything can be
-  // published. Missing table or a network error both fail closed — no
-  // publishing until a developer profile is confirmed.
-  useEffect(() => {
-    if (!user) return;
-
-    const userId = user.id;
-    let cancelled = false;
-
-    async function checkDeveloperProfile() {
-      const { data, error } = await supabase
-        .from("developer_profiles")
-        .select("storage_used_bytes, storage_limit_bytes")
-        .eq("id", userId)
-        .maybeSingle();
-
-      if (cancelled) return;
-
-      const ready = !error && !!data;
-      setDeveloperGate(ready ? "ready" : "missing");
-
-      if (ready && data) {
-        setStorage({
-          used: Number(data.storage_used_bytes ?? 0),
-          limit: Number(data.storage_limit_bytes ?? FREE_STORAGE_LIMIT_BYTES),
-        });
-      }
-    }
-
-    checkDeveloperProfile();
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
 
   // Free the local thumbnail preview when it changes or on unmount.
   useEffect(() => {
@@ -202,8 +122,7 @@ export default function StudioPage() {
     [hashtags],
   );
 
-  // While auth state is still unknown, show a spinner.
-  if (authLoading || (!user && !profile)) {
+  if (authLoading || (user && developerLoading)) {
     return (
       <PageShell>
         <div className="flex flex-1 items-center justify-center py-24">
@@ -218,34 +137,28 @@ export default function StudioPage() {
       <PageShell>
         <SignedOutCard
           onSignIn={() =>
-            openAuthModal("Sign in to build and publish games in the AI Studio.")
+            openAuthModal(
+              "Sign in, then create a developer account to use the AI Studio.",
+            )
           }
         />
       </PageShell>
     );
   }
 
-  if (profileError) {
+  if (!developer) {
     return (
       <PageShell>
-        <div className="rounded-2xl border border-rose-500/20 bg-rose-500/5 p-6 text-center text-sm text-rose-300">
-          {profileError}
-        </div>
+        <DeveloperRequiredCard signedIn />
       </PageShell>
     );
   }
 
-  if (!profile) {
-    return (
-      <PageShell>
-        <div className="flex flex-1 items-center justify-center py-24">
-          <Loader className="h-6 w-6 animate-spin text-accent" />
-        </div>
-      </PageShell>
-    );
-  }
-
-  const tierLabel = TIER_LABELS[profile.tier] ?? profile.tier;
+  const storage = {
+    used: Number(developer.storage_used_bytes ?? 0),
+    limit: Number(developer.storage_limit_bytes ?? FREE_STORAGE_LIMIT_BYTES),
+  };
+  const tierLabel = TIER_LABELS[developer.tier] ?? developer.tier;
   const storageStatus = getStorageStatus(storage.used, storage.limit);
   const storageFull = !storageStatus.allowed;
 
@@ -254,7 +167,6 @@ export default function StudioPage() {
     title.trim().length > 0 &&
     prompt.trim().length > 0 &&
     allChecked &&
-    developerGate === "ready" &&
     !storageFull;
 
   function handleThumbnail(event: ChangeEvent<HTMLInputElement>) {
@@ -322,39 +234,26 @@ export default function StudioPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="truncate rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-slate-300">
-              @{profile.username}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              title={`Developer account · ${developer.team_name}`}
+              className="flex items-center gap-1.5 truncate rounded-full border border-accent/30 bg-accent/10 px-3 py-1.5 font-medium text-accent"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">@{developer.developer_name}</span>
             </span>
-            <span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1.5 font-medium text-accent">
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-slate-300">
               {tierLabel} tier
             </span>
-          </div>
-        </div>
-
-        {developerGate === "missing" && (
-          <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-              <div>
-                <p className="text-sm font-medium text-amber-200">
-                  One step before you can publish
-                </p>
-                <p className="mt-0.5 text-xs text-amber-200/80">
-                  Create your developer profile to unlock publishing, storage and
-                  payouts. It takes about a minute.
-                </p>
-              </div>
-            </div>
             <Link
-              href="/developer/register"
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 text-sm font-semibold text-[#1a1205] transition hover:brightness-105"
+              href="/developer/settings"
+              className="flex h-8 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 font-medium text-slate-300 transition-colors hover:text-white"
             >
-              Complete developer signup
-              <ArrowRight className="h-4 w-4" />
+              <Settings className="h-3.5 w-3.5" />
+              Dev settings
             </Link>
           </div>
-        )}
+        </div>
 
         <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
           <div className="space-y-6">
@@ -625,24 +524,7 @@ export default function StudioPage() {
                 <Sparkles className="h-4 w-4" />
                 Generate game
               </button>
-              {developerGate !== "ready" ? (
-                <p className="mt-2 text-center text-xs text-slate-500">
-                  {developerGate === "loading" ? (
-                    "Checking your developer profile…"
-                  ) : (
-                    <>
-                      Complete your{" "}
-                      <Link
-                        href="/developer/register"
-                        className="font-medium text-accent underline-offset-2 hover:underline"
-                      >
-                        developer profile
-                      </Link>{" "}
-                      to unlock publishing.
-                    </>
-                  )}
-                </p>
-              ) : storageFull ? (
+              {storageFull ? (
                 <p className="mt-2 text-center text-xs text-slate-500">
                   Storage full — delete a game or remove assets to free space.
                 </p>
@@ -670,12 +552,12 @@ function SignedOutCard({ onSignIn }: { onSignIn: () => void }) {
     <div className="flex flex-1 items-center justify-center px-4 pb-16">
       <div className="w-full max-w-md rounded-2xl border border-white/[0.06] bg-white/[0.03] p-8 text-center">
         <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-accent/30 bg-accent/10 text-accent">
-          <Lock className="h-6 w-6" />
+          <Gamepad2 className="h-6 w-6" />
         </span>
-        <h2 className="text-xl font-semibold text-white">Sign in to use the Studio</h2>
+        <h2 className="text-xl font-semibold text-white">Developer access only</h2>
         <p className="mt-2 text-sm text-slate-400">
-          Your profile, 5 GB storage quota and ad settings live on your ForgeVyn
-          account, so the Studio unlocks as soon as you&apos;re signed in.
+          The AI Studio is an exclusive developer feature. Sign in, then create a
+          developer account to unlock it.
         </p>
         <button
           type="button"

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
+import { DeveloperRequiredCard } from "@/components/developer-required-card";
 
 /**
  * Creator Earnings Dashboard
@@ -126,7 +127,13 @@ function formatCount(value: number): string {
 }
 
 export default function EarningsPage() {
-  const { user, loading: authLoading, openAuthModal } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    developer,
+    developerLoading,
+    openAuthModal,
+  } = useAuth();
 
   const [balance, setBalance] = useState(0);
   const [impressions, setImpressions] = useState<ImpressionRow[]>([]);
@@ -143,7 +150,7 @@ export default function EarningsPage() {
   // Loads (and reloads) the dashboard whenever auth state changes, so signing
   // in through the auth modal fills in balance, impressions and payouts.
   useEffect(() => {
-    if (!user) return;
+    if (!user || !developer) return;
 
     const userId = user.id;
     let cancelled = false;
@@ -169,7 +176,7 @@ export default function EarningsPage() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, developer]);
 
   // Re-reads the dashboard after a successful payout request.
   async function refreshDashboard() {
@@ -268,7 +275,7 @@ export default function EarningsPage() {
     setRequesting(false);
   }
 
-  if (authLoading || (dashboardLoading && !dashboardError)) {
+  if (authLoading || (user && developerLoading)) {
     return (
       <div className="flex flex-1 items-center justify-center py-24">
         <Loader className="h-6 w-6 animate-spin text-accent" />
@@ -298,6 +305,18 @@ export default function EarningsPage() {
             Sign in or create account
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (!developer) {
+    return <DeveloperRequiredCard signedIn />;
+  }
+
+  if (dashboardLoading && !dashboardError) {
+    return (
+      <div className="flex flex-1 items-center justify-center py-24">
+        <Loader className="h-6 w-6 animate-spin text-accent" />
       </div>
     );
   }

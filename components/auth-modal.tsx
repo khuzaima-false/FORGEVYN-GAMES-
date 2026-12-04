@@ -16,7 +16,9 @@ import {
   Lock,
   LogOut,
   Mail,
+  Settings,
   ShieldCheck,
+  Sparkles,
   X,
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
@@ -34,9 +36,23 @@ import { supabase } from "@/lib/supabase/client";
  * `openAuthModal("Sign in to like games")` — e.g. from a like/save button.
  */
 
+export type DeveloperProfile = {
+  id: string;
+  username: string;
+  tier: string;
+  developer_name: string;
+  team_name: string;
+  bio: string;
+  storage_used_bytes: number;
+  storage_limit_bytes: number;
+};
+
 type AuthContextValue = {
   user: User | null;
   loading: boolean;
+  developer: DeveloperProfile | null;
+  developerLoading: boolean;
+  refreshDeveloper: () => void;
   openAuthModal: (reason?: string) => void;
   signOut: () => Promise<void>;
 };
@@ -58,6 +74,9 @@ export function useAuth(): AuthContextValue {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [developer, setDeveloper] = useState<DeveloperProfile | null>(null);
+  const [developerLoading, setDeveloperLoading] = useState(true);
+  const [developerToken, setDeveloperToken] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   const router = useRouter();
@@ -77,9 +96,88 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => subscription.subscription.unsubscribe();
   }, []);
 
+  // Developer status is the real permission layer: a developer_profiles row
+  // is what unlocks the Studio, publishing, earnings and dev settings.
+  useEffect(() => {
+    const userId = user?.id;
+    let cancelled = false;
+
+    async function loadDeveloper() {
+      if (!userId) {
+        if (!cancelled) {
+          setDeveloper(null);
+          setDeveloperLoading(false);
+        }
+        return;
+      }
+
+      if (!cancelled) setDeveloperLoading(true);
+
+      try {
+        const [profileResult, developerResult] = await Promise.all([
+          supabase
+            .from("profiles")
+            .select("username, tier")
+            .eq("id", userId)
+            .single(),
+          supabase
+            .from("developer_profiles")
+            .select(
+              "id, developer_name, team_name, bio, storage_used_bytes, storage_limit_bytes",
+            )
+            .eq("id", userId)
+            .maybeSingle(),
+        ]);
+
+        if (cancelled) return;
+
+        const profile = profileResult.data;
+        const dev = developerResult.data;
+
+        if (
+          profileResult.error ||
+          developerResult.error ||
+          !profile ||
+          !dev
+        ) {
+          setDeveloper(null);
+          setDeveloperLoading(false);
+          return;
+        }
+
+        setDeveloper({
+          id: dev.id,
+          username: profile.username,
+          tier: profile.tier,
+          developer_name: dev.developer_name,
+          team_name: dev.team_name,
+          bio: dev.bio,
+          storage_used_bytes: Number(dev.storage_used_bytes ?? 0),
+          storage_limit_bytes: Number(dev.storage_limit_bytes ?? 0),
+        });
+        setDeveloperLoading(false);
+      } catch {
+        if (!cancelled) {
+          setDeveloper(null);
+          setDeveloperLoading(false);
+        }
+      }
+    }
+
+    void loadDeveloper();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, developerToken]);
+
   function openAuthModal(nextReason?: string) {
     setReason(nextReason ?? null);
     setModalOpen(true);
+  }
+
+  function refreshDeveloper() {
+    setDeveloperToken((token) => token + 1);
   }
 
   async function signOut() {
@@ -87,7 +185,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     router.refresh();
   }
 
-  const value: AuthContextValue = { user, loading, openAuthModal, signOut };
+  const value: AuthContextValue = {
+    user,
+    loading,
+    developer,
+    developerLoading,
+    refreshDeveloper,
+    openAuthModal,
+    signOut,
+  };
 
   return (
     <AuthContext.Provider value={value}>
@@ -388,9 +494,9 @@ export function AuthForm({
   );
 }
 
-/** Small header widget: sign-in button or the signed-in @username + sign-out. */
+/** Small header widget: sign-in button or the signed-in identity + sign-out. */
 export function HeaderAuth() {
-  const { user, loading, openAuthModal, signOut } = useAuth();
+  const { user, loading, developer, openAuthModal, signOut } = useAuth();
   const router = useRouter();
   const userId = user?.id;
   const [isModerator, setIsModerator] = useState(false);
@@ -441,10 +547,11 @@ export function HeaderAuth() {
   }
 
   const metadataUsername = user.user_metadata?.username;
-  const username =
+  const profileUsername =
     typeof metadataUsername === "string" && metadataUsername.length > 0
       ? metadataUsername
       : "player";
+  const displayName = developer?.developer_name ?? profileUsername;
 
   return (
     <div className="flex shrink-0 items-center gap-2">
@@ -459,9 +566,34 @@ export function HeaderAuth() {
           <span className="hidden sm:inline">Moderation</span>
         </Link>
       )}
-      <span className="hidden max-w-[140px] truncate rounded-xl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent sm:block">
-        @{username}
-      </span>
+
+      {developer && (
+        <Link
+          href="/developer/settings"
+          aria-label="Open developer settings"
+          title={`Developer settings · ${developer.team_name}`}
+          className="hidden h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-slate-300 transition-colors hover:border-white/20 hover:text-white sm:flex"
+        >
+          <Settings className="h-4 w-4" />
+        </Link>
+      )}
+
+      {developer ? (
+        <span
+          title={`Developer account · ${developer.team_name}`}
+          className="hidden max-w-[160px] items-center gap-1.5 truncate rounded-xl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent sm:flex"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{displayName}</span>
+          <span className="rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+            Dev
+          </span>
+        </span>
+      ) : (
+        <span className="hidden max-w-[140px] truncate rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 sm:block">
+          @{displayName}
+        </span>
+      )}
       <button
         type="button"
         onClick={async () => {

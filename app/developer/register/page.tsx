@@ -78,7 +78,7 @@ function isMissingTable(error: DbError): boolean {
 }
 
 export default function DeveloperRegisterPage() {
-  const { user, loading: authLoading, openAuthModal } = useAuth();
+  const { user, loading: authLoading, refreshDeveloper, openAuthModal } = useAuth();
   const router = useRouter();
 
   const [checking, setChecking] = useState(true);
@@ -182,6 +182,7 @@ export default function DeveloperRegisterPage() {
       return;
     }
 
+    refreshDeveloper();
     router.push("/studio");
     router.refresh();
   }

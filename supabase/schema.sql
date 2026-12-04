@@ -243,6 +243,29 @@ create policy "profiles_update_own"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
+-- DEVELOPER GATE ---------------------------------------------------------
+-- A developer_profiles row is the real permission layer: only developers can
+-- publish games and record earnings. Also shipped as a standalone one-time
+-- script: supabase/developer-gate.sql
+create or replace function public.is_developer()
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  return exists (
+    select 1
+      from public.developer_profiles
+     where id = auth.uid()
+  );
+end;
+$$;
+
+revoke all on function public.is_developer() from public;
+grant execute on function public.is_developer() to anon, authenticated;
+
 -- GAMES ------------------------------------------------------------------
 drop policy if exists "games_public_read_published" on public.games;
 drop policy if exists "games_creator_read_own"      on public.games;
@@ -265,18 +288,18 @@ create policy "games_creator_read_own"
 create policy "games_insert_own"
   on public.games for insert
   to authenticated
-  with check (auth.uid() = creator_id);
+  with check (auth.uid() = creator_id and public.is_developer());
 
 create policy "games_update_own"
   on public.games for update
   to authenticated
-  using (auth.uid() = creator_id)
-  with check (auth.uid() = creator_id);
+  using (auth.uid() = creator_id and public.is_developer())
+  with check (auth.uid() = creator_id and public.is_developer());
 
 create policy "games_delete_own"
   on public.games for delete
   to authenticated
-  using (auth.uid() = creator_id);
+  using (auth.uid() = creator_id and public.is_developer());
 
 -- AD IMPRESSIONS ---------------------------------------------------------
 drop policy if exists "impressions_creator_read_own"   on public.ad_impressions;
@@ -293,6 +316,7 @@ create policy "impressions_creator_insert_own"
   to authenticated
   with check (
     creator_id = auth.uid()
+    and public.is_developer()
     and exists (
       select 1 from public.games g
       where g.id = ad_impressions.game_id

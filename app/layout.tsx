@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { Gamepad2 } from "lucide-react";
 import { AuthProvider, HeaderAuth } from "@/components/auth-modal";
+import { SiteNav } from "@/components/site-nav";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -14,12 +15,6 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
-
-const navLinks = [
-  { href: "/", label: "Feed" },
-  { href: "/studio", label: "AI Studio" },
-  { href: "/earnings", label: "Earnings" },
-] as const;
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://forgevyn.com"),
@@ -75,17 +70,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </Link>
 
               <div className="flex items-center gap-1 sm:gap-3">
-                <nav aria-label="Main" className="flex items-center gap-0.5 sm:gap-1">
-                  {navLinks.map((link) => (
-                    <Link
-                      key={link.href}
-                      href={link.href}
-                      className="rounded-lg px-2 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 sm:px-3 sm:text-sm"
-                    >
-                      {link.label}
-                    </Link>
-                  ))}
-                </nav>
+                <SiteNav />
 
                 <HeaderAuth />
               </div>
