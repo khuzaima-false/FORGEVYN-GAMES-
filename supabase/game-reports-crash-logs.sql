@@ -39,8 +39,10 @@ create policy "game_crash_logs_insert_any"
 
 -- ---------------------------------------------------------------------------
 -- 2. GAME REPORTS
---    Signed-in players can file one report per submission. Moderators use
---    the service role to review rows where status = 'open'.
+--    Signed-in players can file reports. Moderators can read every report and
+--    move it through the workflow via the RLS policies in moderation.sql.
+--    UPDATE must stay granted here or re-running this script would silently
+--    break moderation actions.
 -- ---------------------------------------------------------------------------
 create table if not exists public.game_reports (
   id          uuid primary key default gen_random_uuid(),
@@ -64,7 +66,7 @@ create index if not exists game_reports_game_idx
 alter table public.game_reports enable row level security;
 
 revoke all on public.game_reports from anon, authenticated;
-grant select, insert on public.game_reports to authenticated;
+grant select, insert, update on public.game_reports to authenticated;
 
 drop policy if exists "game_reports_insert_own" on public.game_reports;
 create policy "game_reports_insert_own"
