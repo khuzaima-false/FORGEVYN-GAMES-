@@ -31,6 +31,7 @@ type McpAuth = {
   storageUsedBytes: number;
   storageLimitBytes: number;
   remainingBytes: number;
+  scope?: string;
 };
 
 type ToolArgs = Record<string, unknown>;
@@ -40,6 +41,14 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
+
+const SITE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") ??
+  "https://forgevyn.com";
+
+const MCP_RESOURCE = `${SITE_URL}/api/mcp`;
+
+const RESOURCE_METADATA = `${SITE_URL}/.well-known/oauth-protected-resource`;
 
 class ToolError extends Error {
   constructor(
@@ -66,14 +75,41 @@ function jsonRpcError(
   message: string,
   status = 200,
   data?: unknown,
+  withAuthChallenge = false,
 ): Response {
   const error: Record<string, unknown> = { code, message };
   if (data !== undefined) error.data = data;
 
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...CORS_HEADERS,
+  };
+
+  if (withAuthChallenge) {
+    headers["WWW-Authenticate"] =
+      `Bearer realm="ForgeVyn MCP", ` +
+      `resource="${MCP_RESOURCE}", ` +
+      `resource_metadata="${RESOURCE_METADATA}"`;
+  }
+
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error }), {
     status,
-    headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+    headers,
   });
+}
+
+function unauthorized(id: JsonRpcId, message: string): Response {
+  return jsonRpcError(id, -32001, message, 401, undefined, true);
+}
+
+function hasScope(auth: McpAuth, scope: string): boolean {
+  // Personal dashboard tokens have no scope list and retain full access.
+  if (!auth.scope) return true;
+  return auth.scope
+    .split(/\s+/)
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .includes(scope);
 }
 
 function toolResult(payload: unknown) {
@@ -379,11 +415,9 @@ export async function POST(request: Request) {
   const match = authorization.match(/^Bearer\s+(.+)$/i);
 
   if (!match?.[1]) {
-    return jsonRpcError(
+    return unauthorized(
       null,
-      -32001,
-      "Missing Authorization: Bearer <mcp_token> header.",
-      401,
+      "Missing Authorization: Bearer <mcp_token_or_oauth_token> header.",
     );
   }
 
@@ -408,18 +442,32 @@ export async function POST(request: Request) {
 
   try {
     const tokenHash = await sha256Hex(match[1].trim());
-    const { data, error } = await publicSupabase.rpc("mcp_authenticate", {
-      p_token_hash: tokenHash,
-    });
 
-    if (error || !data || typeof data !== "object") {
-      return jsonRpcError(id, -32001, "Invalid or revoked MCP token.", 401);
+    // Personal dashboard tokens work for Cursor, Claude, OpenCode and agents.
+    // OAuth access tokens work for Gemini / Connected Apps.
+    const [personal, oauth] = await Promise.all([
+      publicSupabase.rpc("mcp_authenticate", { p_token_hash: tokenHash }),
+      publicSupabase.rpc("mcp_oauth_authenticate", {
+        p_token_hash: tokenHash,
+        p_resource: MCP_RESOURCE,
+      }),
+    ]);
+
+    const candidate =
+      !oauth.error && oauth.data && typeof oauth.data === "object"
+        ? oauth.data
+        : !personal.error && personal.data && typeof personal.data === "object"
+          ? personal.data
+          : null;
+
+    if (!candidate) {
+      return unauthorized(id, "Invalid, expired or revoked MCP token.");
     }
 
-    const auth = data as McpAuth;
+    const auth = candidate as McpAuth;
 
     if (!auth.userId) {
-      return jsonRpcError(id, -32001, "Invalid MCP token.", 401);
+      return unauthorized(id, "Invalid MCP token.");
     }
 
     const params =
@@ -453,6 +501,10 @@ export async function POST(request: Request) {
 
       try {
         if (name === "get_forgevyn_spec") {
+          if (!hasScope(auth, "mcp.read")) {
+            throw new ToolError("Token does not include the mcp.read scope.", -32003);
+          }
+
           return jsonRpcResult(
             id,
             toolResult(
@@ -468,6 +520,10 @@ export async function POST(request: Request) {
         }
 
         if (name === "deploy_game") {
+          if (!hasScope(auth, "mcp.deploy")) {
+            throw new ToolError("Token does not include the mcp.deploy scope.", -32003);
+          }
+
           if (!process.env.SUPABASE_SERVICE_ROLE_KEY && !process.env.SUPABASE_SECRET_KEY) {
             throw new ToolError(
               "Server missing SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY). Add it to Cloudflare Worker secrets.",
@@ -482,6 +538,10 @@ export async function POST(request: Request) {
         }
 
         if (name === "update_game") {
+          if (!hasScope(auth, "mcp.deploy")) {
+            throw new ToolError("Token does not include the mcp.deploy scope.", -32003);
+          }
+
           if (!process.env.SUPABASE_SERVICE_ROLE_KEY && !process.env.SUPABASE_SECRET_KEY) {
             throw new ToolError(
               "Server missing SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY). Add it to Cloudflare Worker secrets.",

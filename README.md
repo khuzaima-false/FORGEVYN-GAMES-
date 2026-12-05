@@ -78,3 +78,30 @@ supabase db query --file supabase/mcp.sql --remote=sdwtvqqcjtyuzosccrfp --yes
 ```
 
 Incoming game code is validated statically and is **never executed on the server**. In the feed it renders inside a strict `sandbox="allow-scripts"` 9:16 iframe and can only signal the host with `REQUEST_AD`, `GAME_OVER` and `PLAY_TIME_PING` `postMessage` events.
+
+### Gemini / Connected Apps
+
+Gemini does not accept pasted bearer tokens. It requires standard OAuth, so the server also exposes:
+
+```text
+https://forgevyn.com/.well-known/oauth-authorization-server
+https://forgevyn.com/.well-known/oauth-protected-resource
+https://forgevyn.com/oauth/authorize
+https://forgevyn.com/api/oauth/register
+https://forgevyn.com/api/oauth/token
+https://forgevyn.com/api/oauth/revoke
+```
+
+For Gemini Developer Mode:
+
+1. Open **Developer Mode → Connected apps → Connect to an MCP server**.
+2. Enter only the MCP server URL:
+
+   ```text
+   https://forgevyn.com/api/mcp
+   ```
+
+3. Leave **Client ID** and **Client secret** empty — Gemini uses dynamic client registration.
+4. Continue. Gemini discovers the OAuth metadata, opens the ForgeVyn sign-in page, asks for consent, then returns to Gemini.
+
+The OAuth flow uses PKCE `S256`, supports refresh tokens and issues tokens scoped to `mcp.read` and `mcp.deploy`. Personal MCP tokens still work for OpenCode, Cursor, Claude and other MCP clients.
