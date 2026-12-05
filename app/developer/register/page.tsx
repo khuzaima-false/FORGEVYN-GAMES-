@@ -55,7 +55,7 @@ const BENEFITS = [
   {
     icon: Sparkles,
     title: "Publish to the Feed",
-    text: "Ship straight into the 16:9 grid and the 9:16 vertical shorts feed.",
+    text: "Ship straight into the strict 9:16 vertical shorts feed.",
   },
   {
     icon: ShieldCheck,

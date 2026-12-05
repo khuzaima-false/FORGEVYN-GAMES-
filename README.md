@@ -34,3 +34,47 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Remote MCP server
+
+ForgeVyn exposes a stateless JSON-RPC 2.0 MCP endpoint at:
+
+```text
+https://forgevyn.com/api/mcp
+```
+
+Developers generate personal tokens from **AI Studio → Dev settings → Remote MCP access** (or `/developer/settings`). Only a SHA-256 hash of each token is stored in `public.mcp_tokens`.
+
+The endpoint accepts:
+
+```http
+POST /api/mcp
+Authorization: Bearer fv_live_...
+Content-Type: application/json
+```
+
+Tools:
+
+- `get_forgevyn_spec` — 9:16 rules, starter HTML, host ad hooks, remaining storage quota.
+- `deploy_game` — validates a self-contained 9:16 HTML bundle, uploads it to Supabase Storage (`game-bundles`), inserts a row into `public.games`, returns `{ gameId, feedUrl, remainingBytes }`.
+- `update_game` — updates an owned game, reconciles the byte delta against the 5 GB quota and increments `version`.
+
+Server environment required for deploy/update (never commit secrets):
+
+```text
+SUPABASE_SERVICE_ROLE_KEY=...   # or SUPABASE_SECRET_KEY
+```
+
+For Cloudflare Workers:
+
+```bash
+wrangler secret put SUPABASE_SERVICE_ROLE_KEY --name forgevyn-games
+```
+
+Database setup is idempotent:
+
+```bash
+supabase db query --file supabase/mcp.sql --remote=sdwtvqqcjtyuzosccrfp --yes
+```
+
+Incoming game code is validated statically and is **never executed on the server**. In the feed it renders inside a strict `sandbox="allow-scripts"` 9:16 iframe and can only signal the host with `REQUEST_AD`, `GAME_OVER` and `PLAY_TIME_PING` `postMessage` events.

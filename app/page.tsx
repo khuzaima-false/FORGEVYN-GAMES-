@@ -30,6 +30,7 @@ import {
   GameErrorBoundary,
 } from "@/components/game-error-boundary";
 import { injectCrashBridge, logGameCrash } from "@/lib/game-crash";
+import { injectHostBridge } from "@/lib/game-host-bridge";
 
 /**
  * Discovery Feed
@@ -49,7 +50,6 @@ type FeedGame = {
   hashtags: string[];
   thumbnail_url: string | null;
   game_code: string;
-  aspect_ratio: string;
   ad_mode: string;
   likes_count: number;
   saves_count: number;
@@ -79,13 +79,8 @@ function toFeedGame(row: RawGameRow): FeedGame {
   };
 }
 
-const RATIOS: Record<string, [number, number]> = {
-  "16:9": [16, 9],
-  "9:16": [9, 16],
-};
-
 const GAMES_SELECT =
-  "id, title, description, hashtags, thumbnail_url, game_code, aspect_ratio, ad_mode, likes_count, saves_count, created_at, creator:profiles!games_creator_id_fkey(username)";
+  "id, title, description, hashtags, thumbnail_url, game_code, ad_mode, likes_count, saves_count, created_at, creator:profiles!games_creator_id_fkey(username)";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
@@ -228,7 +223,13 @@ export default function FeedPage() {
       if (fetchError) {
         setError(fetchError.message);
       } else {
-        setGames(((data ?? []) as RawGameRow[]).map(toFeedGame));
+        const nextGames = ((data ?? []) as RawGameRow[]).map(toFeedGame);
+        setGames(nextGames);
+
+        // feedUrl from the MCP deploy/update tools opens the game directly.
+        const gameId = new URLSearchParams(window.location.search).get("game");
+        const linked = gameId ? nextGames.find((game) => game.id === gameId) : null;
+        if (linked) setActiveGame(linked);
       }
 
       setLoading(false);
@@ -732,6 +733,20 @@ function ReactionButton({
   );
 }
 
+type AdRequest = {
+  kind: "revive" | "reward";
+  rewardType?: string;
+};
+
+type GameSignal = {
+  type: "GAME_OVER" | "PLAY_TIME_PING";
+  seconds?: number;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function GamePlayer({
   game,
   userId,
@@ -743,12 +758,13 @@ function GamePlayer({
   onClose: () => void;
   onNext: () => void;
 }) {
-  const [ratioWidth, ratioHeight] = RATIOS[game.aspect_ratio] ?? [16, 9];
   const code = game.game_code.trim();
   const isUrl = /^(https?:)?\/\//i.test(code);
 
   const [frameKey, setFrameKey] = useState(0);
   const [frameError, setFrameError] = useState<string | null>(null);
+  const [adRequest, setAdRequest] = useState<AdRequest | null>(null);
+  const [signal, setSignal] = useState<GameSignal | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadedRef = useRef(false);
   const loggedRef = useRef<Set<string>>(new Set());
@@ -756,6 +772,8 @@ function GamePlayer({
 
   function reloadFrame() {
     setFrameError(null);
+    setAdRequest(null);
+    setSignal(null);
     loadedRef.current = false;
     loggedRef.current.clear();
     logCountRef.current = 0;
@@ -778,8 +796,8 @@ function GamePlayer({
     return () => window.clearTimeout(timer);
   }, [code, frameError, frameKey, game.id, userId]);
 
-  // Raw HTML games carry the injected bridge; it forwards their uncaught
-  // errors and promise rejections here.
+  // Only messages from this exact iframe with the documented source/type are
+  // accepted. No game code is ever executed by the host page.
   useEffect(() => {
     if (!iframeRef.current) return;
 
@@ -791,32 +809,75 @@ function GamePlayer({
         type?: unknown;
         message?: unknown;
         stack?: unknown;
+        detail?: unknown;
       } | null;
 
-      if (!data || data.source !== "forgevyn-game" || data.type !== "crash") {
+      if (!data || data.source !== "forgevyn-game") return;
+
+      if (data.type === "crash") {
+        if (logCountRef.current >= 5) return;
+
+        const message =
+          typeof data.message === "string" && data.message.trim()
+            ? data.message
+            : "Game runtime error";
+        const stack = typeof data.stack === "string" ? data.stack : null;
+        const signature = `${message}\n${stack ?? ""}`;
+
+        if (loggedRef.current.has(signature)) return;
+        loggedRef.current.add(signature);
+        logCountRef.current += 1;
+
+        void logGameCrash({ gameId: game.id, userId, message, stack });
+        setFrameError(message);
         return;
       }
 
-      if (logCountRef.current >= 5) return;
+      if (data.type === "REQUEST_AD") {
+        const detail = isRecord(data.detail) ? data.detail : {};
+        const kind = detail.kind === "revive" ? "revive" : "reward";
+        const rewardType =
+          typeof detail.rewardType === "string"
+            ? detail.rewardType.slice(0, 60)
+            : undefined;
 
-      const message =
-        typeof data.message === "string" && data.message.trim()
-          ? data.message
-          : "Game runtime error";
-      const stack = typeof data.stack === "string" ? data.stack : null;
-      const signature = `${message}\n${stack ?? ""}`;
+        setAdRequest({ kind, rewardType });
+        return;
+      }
 
-      if (loggedRef.current.has(signature)) return;
-      loggedRef.current.add(signature);
-      logCountRef.current += 1;
+      if (data.type === "GAME_OVER" || data.type === "PLAY_TIME_PING") {
+        const detail = isRecord(data.detail) ? data.detail : {};
+        const seconds =
+          typeof detail.seconds === "number" && Number.isFinite(detail.seconds)
+            ? Math.max(0, Math.floor(detail.seconds))
+            : undefined;
 
-      void logGameCrash({ gameId: game.id, userId, message, stack });
-      setFrameError(message);
+        setSignal({ type: data.type, seconds });
+      }
     }
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [game.id, frameKey, userId]);
+
+  function grantAdReward() {
+    if (!adRequest) return;
+
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        source: "forgevyn-host",
+        type: "REWARD_GRANTED",
+        detail: {
+          granted: true,
+          kind: adRequest.kind,
+          rewardType: adRequest.rewardType ?? null,
+        },
+      },
+      "*",
+    );
+
+    setAdRequest(null);
+  }
 
   function reportLoadFailure() {
     const message = "Game failed to load.";
@@ -842,6 +903,13 @@ function GamePlayer({
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-xs text-slate-300">
+          {signal && (
+            <span className="hidden rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-accent sm:inline-flex">
+              {signal.type === "GAME_OVER"
+                ? "Game over"
+                : `Played ${Math.floor((signal.seconds ?? 0) / 60)}m ${(signal.seconds ?? 0) % 60}s`}
+            </span>
+          )}
           <span className="hidden items-center gap-1.5 sm:flex">
             <Heart className="h-3.5 w-3.5 text-rose-400" />
             {formatCount(game.likes_count)}
@@ -865,8 +933,8 @@ function GamePlayer({
         <div
           className="relative overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl"
           style={{
-            width: `min(94vw, calc(80dvh * ${ratioWidth} / ${ratioHeight}))`,
-            aspectRatio: `${ratioWidth} / ${ratioHeight}`,
+            width: "min(94vw, calc(80dvh * 9 / 16))",
+            aspectRatio: "9 / 16",
           }}
           onClick={(event) => event.stopPropagation()}
         >
@@ -880,20 +948,60 @@ function GamePlayer({
             {frameError ? (
               <GameCrashFallback onReload={reloadFrame} onNext={onNext} />
             ) : code ? (
-              <iframe
-                ref={iframeRef}
-                key={`${game.id}-${frameKey}`}
-                src={isUrl ? code : undefined}
-                srcDoc={isUrl ? undefined : injectCrashBridge(code)}
-                title={game.title}
-                className="h-full w-full border-0 bg-black"
-                allow="autoplay; fullscreen"
-                sandbox="allow-scripts allow-pointer-lock allow-popups allow-forms allow-modals"
-                onLoad={() => {
-                  loadedRef.current = true;
-                }}
-                onError={reportLoadFailure}
-              />
+              <>
+                <iframe
+                  ref={iframeRef}
+                  key={`${game.id}-${frameKey}`}
+                  src={isUrl ? code : undefined}
+                  srcDoc={
+                    isUrl
+                      ? undefined
+                      : injectHostBridge(injectCrashBridge(code))
+                  }
+                  title={game.title}
+                  className="h-full w-full border-0 bg-black"
+                  sandbox="allow-scripts"
+                  onLoad={() => {
+                    loadedRef.current = true;
+                  }}
+                  onError={reportLoadFailure}
+                />
+
+                {adRequest && (
+                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 bg-black/85 p-6 text-center backdrop-blur-sm">
+                    <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/30 bg-accent/10 text-accent">
+                      <Play className="h-6 w-6 fill-current" />
+                    </span>
+                    <div>
+                      <h3 className="text-lg font-semibold text-white">
+                        Ad break requested
+                      </h3>
+                      <p className="mt-1 max-w-xs text-sm text-slate-400">
+                        {adRequest.kind === "revive"
+                          ? "Watch an ad to revive your run."
+                          : `Watch an ad to earn your ${adRequest.rewardType ?? "reward"}.`}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={grantAdReward}
+                        className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-[#04120a] transition hover:brightness-110"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        Grant reward
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdRequest(null)}
+                        className="rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10"
+                      >
+                        Not now
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-slate-400">
                 <Gamepad2 className="h-10 w-10" />

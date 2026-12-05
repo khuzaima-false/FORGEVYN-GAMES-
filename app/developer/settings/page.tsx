@@ -15,6 +15,7 @@ import {
 import { supabase } from "@/lib/supabase/client";
 import { useAuth, type DeveloperProfile } from "@/components/auth-modal";
 import { DeveloperRequiredCard } from "@/components/developer-required-card";
+import { McpTokenManager } from "@/components/mcp-token-manager";
 import { formatStorage } from "@/lib/storage";
 
 const BIO_MAX = 160;
@@ -265,6 +266,8 @@ function SettingsForm({ developer }: { developer: DeveloperProfile }) {
           Save changes
         </button>
       </form>
+
+      <McpTokenManager developerId={developer.id} />
     </div>
   );
 }

@@ -56,11 +56,6 @@ const AD_OPTIONS = [
   },
 ];
 
-const ASPECT_OPTIONS = [
-  { value: "16:9" as const, title: "16:9 Long-form", hint: "Desktop & feed grid" },
-  { value: "9:16" as const, title: "9:16 Shorts", hint: "Vertical shorts feed" },
-];
-
 const SAFETY_RULES = [
   {
     id: "rights",
@@ -93,7 +88,6 @@ export default function StudioPage() {
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [hashtags, setHashtags] = useState("");
-  const [aspect, setAspect] = useState<"16:9" | "9:16">("16:9");
   const [adMode, setAdMode] = useState<"normal" | "custom">("normal");
   const [thumbnailName, setThumbnailName] = useState<string | null>(null);
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
@@ -217,7 +211,7 @@ export default function StudioPage() {
 
     setStorageError(null);
     // TODO: connect your AI provider here. Everything collected in this form
-    // (prompt, title, hashtags, aspect, ad_mode) is ready to send.
+    // (prompt, title, hashtags, ad_mode) is ready to send.
     setShowNotice(true);
   }
 
@@ -326,29 +320,12 @@ export default function StudioPage() {
             <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
               <div className="flex items-center gap-2 text-sm font-medium text-white">
                 <Layers className="h-4 w-4 text-accent" />
-                Format &amp; ad placement
+                Ad placement
               </div>
 
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {ASPECT_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setAspect(option.value)}
-                    aria-pressed={aspect === option.value}
-                    className={`rounded-xl border p-4 text-left transition-colors ${
-                      aspect === option.value
-                        ? "border-accent/60 bg-accent/10"
-                        : "border-white/[0.08] bg-white/[0.03] hover:border-white/20"
-                    }`}
-                  >
-                    <span className="block text-sm font-medium text-white">
-                      {option.title}
-                    </span>
-                    <span className="mt-1 block text-xs text-slate-400">{option.hint}</span>
-                  </button>
-                ))}
-              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                All ForgeVyn games are strictly 9:16 — no aspect toggle.
+              </p>
 
               <fieldset className="mt-5">
                 <legend className="text-xs text-slate-400">Ad placement</legend>
