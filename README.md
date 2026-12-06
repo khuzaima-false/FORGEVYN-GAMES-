@@ -35,6 +35,10 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
+## Brand assets
+
+The ForgeVyn mark is ForgeVyn green (`#22c55e`) on the dark app background (`#060913`). All web, PWA, Apple, Android, desktop, social-preview and future native-app icons come from `public/brand/`. See `public/brand/README.md` for the exact asset to use on each platform. Regenerate them with `node scripts/generate-brand.mjs`.
+
 ## Remote MCP server
 
 ForgeVyn exposes a stateless JSON-RPC 2.0 MCP endpoint at:

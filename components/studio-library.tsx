@@ -121,7 +121,7 @@ export function StudioLibrary() {
           <div className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
-              <strong>Fake or clickbait thumbnails are not allowed.</strong> On
+              <strong>Misleading thumbnails that misrepresent your game are not allowed.</strong> On
               low-effort games they forfeit ad revenue, block monetization, and
               can be reported by players.
             </p>
