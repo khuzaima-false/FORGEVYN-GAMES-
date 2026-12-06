@@ -4,6 +4,7 @@ import {
   buildSpec,
   FORGEVYN_BUCKET,
   FORGEVYN_RATIO,
+  FORGEVYN_WORKFLOW,
   MCP_TOOLS,
 } from "@/lib/mcp/spec";
 
@@ -497,6 +498,9 @@ export async function POST(request: Request) {
       return jsonRpcResult(id, {
         protocolVersion: "2025-06-18",
         capabilities: { tools: { listChanged: false } },
+        instructions:
+          "Call get_forgevyn_spec first and follow every rule. " +
+          FORGEVYN_WORKFLOW.join(" "),
         serverInfo: { name: "forgevyn-remote-mcp", version: "1.0.0" },
       });
     }

@@ -62,7 +62,7 @@ Tools:
 
 Studio has three tabs:
 
-- **Build** — game prompt and 9:16 ad setup.
+- **Rules** — the full rulebook, required workflow, ad hooks, allowed events, report reasons and starter template. The MCP `get_forgevyn_spec` tool returns this same rulebook.
 - **Game Library** — rename titles, upload/remove thumbnails, publish/unpublish, delete; banned games are locked.
 - **Earnings** — plays, active play time, monetization requests, and the backend-only revenue ledger.
 

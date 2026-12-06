@@ -1,32 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import {
-  Gamepad2,
-  HardDrive,
-  ImagePlus,
-  Layers,
-  Loader,
-  Settings,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  Trash,
-  Zap,
-} from "lucide-react";
+import { Gamepad2, Loader, Settings, Sparkles } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { DeveloperRequiredCard } from "@/components/developer-required-card";
 import { StudioLibrary } from "@/components/studio-library";
 import { StudioEarnings } from "@/components/studio-earnings";
-import {
-  FREE_STORAGE_LIMIT_BYTES,
-  formatStorage,
-  gameStorageBytes,
-  getStorageStatus,
-} from "@/lib/storage";
+import { StudioRules } from "@/components/studio-rules";
 
-type StudioTab = "build" | "library" | "earnings";
+type StudioTab = "rules" | "library" | "earnings";
 
 const TIER_LABELS: Record<string, string> = {
   free: "Free",
@@ -34,41 +17,6 @@ const TIER_LABELS: Record<string, string> = {
   tier500: "Tier 500",
   tier1000: "Tier 1000",
 };
-
-const AD_OPTIONS = [
-  {
-    value: "normal" as const,
-    title: "Option 1 · Normal ads",
-    description:
-      "Network ads are placed automatically around your game. Zero setup, best for passive earnings.",
-  },
-  {
-    value: "custom" as const,
-    title: "Option 2 · Custom ads",
-    description:
-      "You decide where ad breaks appear inside the game flow. More control, more setup.",
-  },
-];
-
-const SAFETY_RULES = [
-  {
-    id: "rights",
-    label: "I own or have permission to use every asset in this game.",
-  },
-  {
-    id: "content",
-    label:
-      "The content follows ForgeVyn's community rules — no hate speech, explicit or harmful material.",
-  },
-  {
-    id: "playable",
-    label:
-      "The game runs fully in the browser — no downloads, external servers or paid requirements.",
-  },
-] as const;
-
-const INPUT_CLASS =
-  "w-full rounded-xl border border-white/[0.08] bg-black/30 px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30";
 
 export default function StudioPage() {
   const {
@@ -79,36 +27,7 @@ export default function StudioPage() {
     openAuthModal,
   } = useAuth();
 
-  const [tab, setTab] = useState<StudioTab>("build");
-  const [title, setTitle] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [hashtags, setHashtags] = useState("");
-  const [adMode, setAdMode] = useState<"normal" | "custom">("normal");
-  const [thumbnailName, setThumbnailName] = useState<string | null>(null);
-  const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
-  const [checks, setChecks] = useState<Record<string, boolean>>({
-    rights: false,
-    content: false,
-    playable: false,
-  });
-  const [showNotice, setShowNotice] = useState(false);
-  const [storageError, setStorageError] = useState<string | null>(null);
-  const [thumbnailBytes, setThumbnailBytes] = useState(0);
-
-  useEffect(() => {
-    return () => {
-      if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
-    };
-  }, [thumbnailUrl]);
-
-  const parsedHashtags = useMemo(
-    () =>
-      hashtags
-        .split(/[\s,]+/)
-        .map((tag) => tag.replace(/^#+/, "").toLowerCase())
-        .filter(Boolean),
-    [hashtags],
-  );
+  const [tab, setTab] = useState<StudioTab>("rules");
 
   if (authLoading || (user && developerLoading)) {
     return (
@@ -140,70 +59,10 @@ export default function StudioPage() {
     );
   }
 
-  const storage = {
-    used: Number(developer.storage_used_bytes ?? 0),
-    limit: Number(developer.storage_limit_bytes ?? FREE_STORAGE_LIMIT_BYTES),
-  };
   const tierLabel = TIER_LABELS[developer.tier] ?? developer.tier;
-  const storageStatus = getStorageStatus(storage.used, storage.limit);
-  const storageFull = !storageStatus.allowed;
-  const allChecked = SAFETY_RULES.every((rule) => checks[rule.id]);
-  const canGenerate =
-    title.trim().length > 0 &&
-    prompt.trim().length > 0 &&
-    allChecked &&
-    !storageFull;
-
-  function handleThumbnail(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
-    setThumbnailUrl(URL.createObjectURL(file));
-    setThumbnailName(file.name);
-    setThumbnailBytes(file.size);
-
-    const status = getStorageStatus(storage.used, storage.limit, file.size);
-    if (!status.allowed) {
-      setStorageError(
-        `That thumbnail is ${formatStorage(file.size)}. Only ${formatStorage(status.remainingBytes)} of your ${formatStorage(status.limitBytes)} quota is free.`,
-      );
-    } else {
-      setStorageError(null);
-    }
-  }
-
-  function clearThumbnail() {
-    if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
-    setThumbnailUrl(null);
-    setThumbnailName(null);
-    setThumbnailBytes(0);
-    setStorageError(null);
-  }
-
-  function handleGenerate() {
-    if (!canGenerate) return;
-
-    const incomingBytes = gameStorageBytes({
-      gameCode: "",
-      thumbnailUrl,
-      assetBytes: thumbnailBytes,
-    });
-    const status = getStorageStatus(storage.used, storage.limit, incomingBytes);
-
-    if (!status.allowed) {
-      setStorageError(
-        `Not enough storage. ${formatStorage(status.remainingBytes)} remaining of your ${formatStorage(status.limitBytes)} quota.`,
-      );
-      return;
-    }
-
-    setStorageError(null);
-    setShowNotice(true);
-  }
 
   const tabs: Array<{ value: StudioTab; label: string }> = [
-    { value: "build", label: "Build" },
+    { value: "rules", label: "Rules" },
     { value: "library", label: "Game Library" },
     { value: "earnings", label: "Earnings" },
   ];
@@ -217,7 +76,8 @@ export default function StudioPage() {
               Studio
             </h1>
             <p className="mt-1 text-sm text-slate-400">
-              Describe a game, deploy it through MCP, manage it, and track earnings.
+              Read the rules, manage your games, and track earnings. Games are
+              deployed through MCP.
             </p>
           </div>
 
@@ -265,275 +125,7 @@ export default function StudioPage() {
         ) : tab === "earnings" ? (
           <StudioEarnings />
         ) : (
-          <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-            <div className="space-y-6">
-              <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
-                <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="prompt"
-                    className="flex items-center gap-2 text-sm font-medium text-white"
-                  >
-                    <Sparkles className="h-4 w-4 text-accent" />
-                    Prompt command
-                  </label>
-                  <span className="text-xs text-slate-500">
-                    {prompt.trim().length} chars
-                  </span>
-                </div>
-                <textarea
-                  id="prompt"
-                  rows={7}
-                  value={prompt}
-                  onChange={(event) => setPrompt(event.target.value)}
-                  placeholder="Describe your game: genre, mechanics, art style and controls. e.g. 'Neon 2D endless runner — robot cat, one-button jump, battery pickups, speed ramps every 30 seconds.'"
-                  className={`mt-3 resize-none font-mono ${INPUT_CLASS}`}
-                />
-              </section>
-
-              <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
-                <div className="flex items-center gap-2 text-sm font-medium text-white">
-                  <Gamepad2 className="h-4 w-4 text-accent" />
-                  Game details
-                </div>
-
-                <div className="mt-4 space-y-4">
-                  <label className="block">
-                    <span className="text-xs text-slate-400">Title</span>
-                    <input
-                      type="text"
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      placeholder="Battery Cat Run"
-                      maxLength={120}
-                      className={`mt-1.5 ${INPUT_CLASS}`}
-                    />
-                  </label>
-
-                  <label className="block">
-                    <span className="text-xs text-slate-400">Hashtags</span>
-                    <input
-                      type="text"
-                      value={hashtags}
-                      onChange={(event) => setHashtags(event.target.value)}
-                      placeholder="arcade, endless, neon"
-                      className={`mt-1.5 ${INPUT_CLASS}`}
-                    />
-                  </label>
-
-                  {parsedHashtags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {parsedHashtags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full bg-accent/10 px-2.5 py-1 text-xs text-accent"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
-                <div className="flex items-center gap-2 text-sm font-medium text-white">
-                  <Layers className="h-4 w-4 text-accent" />
-                  Ad placement
-                </div>
-
-                <p className="mt-1 text-xs text-slate-500">
-                  All ForgeVyn games are strictly 9:16 — no aspect toggle.
-                </p>
-
-                <fieldset className="mt-5">
-                  <legend className="text-xs text-slate-400">Ad placement</legend>
-                  <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                    {AD_OPTIONS.map((option) => (
-                      <label
-                        key={option.value}
-                        className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition-colors ${
-                          adMode === option.value
-                            ? "border-accent/60 bg-accent/10"
-                            : "border-white/[0.08] bg-white/[0.03] hover:border-white/20"
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="ad_placement"
-                          value={option.value}
-                          checked={adMode === option.value}
-                          onChange={() => setAdMode(option.value)}
-                          className="mt-1 h-4 w-4 shrink-0 accent-[#22c55e]"
-                        />
-                        <span>
-                          <span className="block text-sm font-medium text-white">
-                            {option.title}
-                          </span>
-                          <span className="mt-1 block text-xs text-slate-400">
-                            {option.description}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              </section>
-            </div>
-
-            <aside className="space-y-6 self-start lg:sticky lg:top-24">
-              <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-sm font-medium text-white">
-                    <HardDrive className="h-4 w-4 text-accent" />
-                    Storage
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    {formatStorage(storageStatus.usedBytes)} /{" "}
-                    {formatStorage(storageStatus.limitBytes)}
-                  </span>
-                </div>
-
-                <div
-                  className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10"
-                  role="progressbar"
-                  aria-valuenow={storageStatus.usedBytes}
-                  aria-valuemin={0}
-                  aria-valuemax={storageStatus.limitBytes}
-                  aria-label="Storage used"
-                >
-                  <div
-                    className={`h-full rounded-full transition-all ${storageFull ? "bg-rose-400" : "bg-accent"}`}
-                    style={{ width: `${storageStatus.percentUsed}%` }}
-                  />
-                </div>
-
-                <p className="mt-2 text-xs text-slate-400">
-                  {storageFull
-                    ? "Storage full — delete a game or remove assets to free space."
-                    : `${formatStorage(storageStatus.remainingBytes)} of ${formatStorage(storageStatus.limitBytes)} remaining.`}
-                </p>
-              </section>
-
-              <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
-                <div className="flex items-center gap-2 text-sm font-medium text-white">
-                  <ImagePlus className="h-4 w-4 text-accent" />
-                  Thumbnail
-                </div>
-
-                {thumbnailUrl ? (
-                  <div className="mt-4 space-y-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={thumbnailUrl}
-                      alt="Thumbnail preview"
-                      className="aspect-video w-full rounded-xl border border-white/[0.08] object-cover"
-                    />
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="truncate text-xs text-slate-400">
-                        {thumbnailName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={clearThumbnail}
-                        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-rose-400/40 hover:text-rose-300"
-                      >
-                        <Trash className="h-3.5 w-3.5" />
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <label className="mt-4 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-white/[0.03] p-6 text-center transition-colors hover:border-accent/40 hover:bg-accent/5">
-                    <ImagePlus className="h-8 w-8 text-slate-500" />
-                    <span className="text-sm text-slate-300">Upload thumbnail</span>
-                    <span className="text-xs text-slate-500">
-                      PNG or JPG · 1280×720 recommended
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={handleThumbnail}
-                      className="sr-only"
-                    />
-                  </label>
-                )}
-
-                <p className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/10 p-2 text-[11px] text-amber-200">
-                  Fake or clickbait thumbnails on low-effort games forfeit ad
-                  revenue, block monetization, and can be reported by players.
-                </p>
-              </section>
-
-              <section className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5">
-                <div className="flex items-center gap-2 text-sm font-medium text-white">
-                  <ShieldCheck className="h-4 w-4 text-accent" />
-                  Safety compliance
-                </div>
-
-                <div className="mt-4 space-y-2.5">
-                  {SAFETY_RULES.map((rule) => (
-                    <label
-                      key={rule.id}
-                      className="flex cursor-pointer items-start gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3.5 text-sm text-slate-300 transition-colors hover:border-white/20"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checks[rule.id]}
-                        onChange={(event) =>
-                          setChecks((current) => ({
-                            ...current,
-                            [rule.id]: event.target.checked,
-                          }))
-                        }
-                        className="mt-0.5 h-4 w-4 shrink-0 accent-[#22c55e]"
-                      />
-                      {rule.label}
-                    </label>
-                  ))}
-                </div>
-              </section>
-
-              {storageError && (
-                <div className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
-                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                  <p>{storageError}</p>
-                </div>
-              )}
-
-              {showNotice && (
-                <div className="flex items-start gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm text-amber-200">
-                  <Zap className="mt-0.5 h-4 w-4 shrink-0" />
-                  <p>
-                    AI generation isn&apos;t wired up yet. Deploy a game through
-                    your MCP client, then publish it in Game Library.
-                  </p>
-                </div>
-              )}
-
-              <div>
-                <button
-                  type="button"
-                  onClick={handleGenerate}
-                  disabled={!canGenerate}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-6 text-sm font-semibold text-[#04120a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:brightness-100"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  Generate game
-                </button>
-                {storageFull ? (
-                  <p className="mt-2 text-center text-xs text-slate-500">
-                    Storage full — delete a game or remove assets to free space.
-                  </p>
-                ) : (
-                  !allChecked && (
-                    <p className="mt-2 text-center text-xs text-slate-500">
-                      Tick every safety box to unlock generation.
-                    </p>
-                  )
-                )}
-              </div>
-            </aside>
-          </div>
+          <StudioRules />
         )}
       </div>
     </PageShell>

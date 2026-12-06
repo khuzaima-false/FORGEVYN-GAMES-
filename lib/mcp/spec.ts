@@ -25,6 +25,123 @@ export const VERTICAL_CONTAINER_RULES = {
   ],
 } as const;
 
+export const FORGEVYN_REPORT_REASONS = [
+  {
+    value: "broken",
+    label: "Broken / Won't Load",
+    hint: "It crashes, freezes, or never starts.",
+  },
+  {
+    value: "inappropriate",
+    label: "Inappropriate Content",
+    hint: "Adult content, hate, or another policy violation.",
+  },
+  {
+    value: "spam",
+    label: "Spam / Misleading",
+    hint: "Fake game, misleading title, or repeated spam.",
+  },
+  {
+    value: "clickbait",
+    label: "Fake / Clickbait Thumbnail",
+    hint: "Thumbnail does not match a low-effort game or tricks players into tapping.",
+  },
+  {
+    value: "other",
+    label: "Other",
+    hint: "Something else the moderators should know.",
+  },
+] as const;
+
+export type ForgeVynReportReason =
+  (typeof FORGEVYN_REPORT_REASONS)[number]["value"];
+
+export const FORGEVYN_RULES = [
+  {
+    id: "format",
+    title: "Strict 9:16 format",
+    rules: [
+      "Every ForgeVyn game is strictly 9:16. There is no 16:9 toggle and no landscape mode.",
+      "Include <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">.",
+      "The root game container must declare aspect-ratio: 9 / 16 or data-forgevyn-ratio=\"9:16\".",
+      "Design for 1080 x 1920 and fill the iframe viewport; do not hardcode a 16:9 canvas.",
+    ],
+  },
+  {
+    id: "bundle",
+    title: "Self-contained bundle",
+    rules: [
+      "Keep all HTML, CSS and JavaScript in one complete HTML document passed as the code argument.",
+      "Do not use external script, stylesheet, image or font URLs.",
+      "Do not nest iframes, frames, objects or embeds inside the game.",
+      "Games must run fully in the browser with no downloads, external servers or paid requirements.",
+      "Use only assets you own or have permission to use.",
+      "No hate speech, explicit content, harmful material or misleading claims.",
+      "No AI tags, AI percentages or AI badges — games are judged by playability only.",
+    ],
+  },
+  {
+    id: "workflow",
+    title: "MCP deploy and update workflow",
+    rules: [
+      "Call get_forgevyn_spec before building so you follow the current rules.",
+      "Call list_games before update_game to find the correct gameId UUID (for example, Neon Drift).",
+      "deploy_game uses the AI-provided title and always creates a draft game; it never publishes.",
+      "Publish or unpublish games from Studio → Game Library, not from the MCP tools.",
+      "update_game changes title, description and/or code and increments the version.",
+      "Banned games are locked: they cannot be updated, republished, re-uploaded or deleted by the developer.",
+    ],
+  },
+  {
+    id: "ads",
+    title: "Premade host ad hooks",
+    rules: [
+      "ForgeVyn.requestRevive() asks the host for a rewarded ad that revives the current run.",
+      "ForgeVyn.requestReward(type) asks for a rewarded ad with a short type such as 'coins', 'life' or 'boost'.",
+      "ForgeVyn.onRewardGranted(cb) registers the callback that receives { kind, rewardType, granted }.",
+      "The host injects these hooks before the game scripts; do not redefine window.ForgeVyn.",
+      "Only send the documented postMessage types: REQUEST_AD, GAME_OVER and PLAY_TIME_PING.",
+      "Messages must use source: \"forgevyn-game\" and a plain detail object.",
+      "The host replies only with REWARD_GRANTED; do not accept any other host event.",
+      "Active play time is counted automatically by the host while the game tab is visible; do not fake pings.",
+    ],
+  },
+  {
+    id: "storage",
+    title: "Storage and thumbnails",
+    rules: [
+      "Each developer gets 5 GB (5,368,709,120 bytes) of storage enforced in Supabase.",
+      "Game code, uploaded thumbnails and assets count toward the quota.",
+      "deploy_game and update_game recheck the quota on the server before saving.",
+      "There is no game-count cap; only the byte quota matters.",
+      "Thumbnails must match the game.",
+      "Fake or clickbait thumbnails on low-effort games forfeit ad revenue, block monetization and can be reported.",
+      "Players can report thumbnail or clickbait issues with the Fake / Clickbait Thumbnail reason.",
+    ],
+  },
+  {
+    id: "earnings",
+    title: "Earnings and monetization",
+    rules: [
+      "Request Monetization unlocks only after at least 10,000 plays AND 10,000 minutes (600,000 active seconds).",
+      "Feed ad cards appear every six games.",
+      "Feed-card creator share is 65% of the event revenue, weighted strictly by active play_seconds across those six games, and only for creators with monetization_status = 'approved'.",
+      "Premade revive/reward hooks pay 100% of the 65% creator share to the creator of the specific game that requested the ad, when approved.",
+      "Revenue is calculated only in Supabase Postgres SQL/RPC with exact NUMERIC math.",
+      "Balances, ledger rows and payouts cannot be written from the browser.",
+    ],
+  },
+] as const;
+
+export const FORGEVYN_WORKFLOW = [
+  "1. Call get_forgevyn_spec and read every rule.",
+  "2. Build a self-contained 9:16 HTML game using the starter template.",
+  "3. Call deploy_game with a title and code — the game is created as draft.",
+  "4. Call list_games to find the gameId when you need to revise a game.",
+  "5. Call update_game with the gameId and replacement code.",
+  "6. Ask the developer to publish the draft in Studio → Game Library.",
+] as const;
+
 export const HOST_AD_HOOKS = [
   {
     name: "ForgeVyn.requestRevive()",
@@ -120,6 +237,11 @@ export function buildSpec(auth: {
       name: auth.developerName,
       team: auth.teamName,
     },
+    instructions:
+      "You must follow every rule in the rules array before building, deploying or updating a ForgeVyn game. Use the workflow array in order.",
+    rules: FORGEVYN_RULES,
+    workflow: FORGEVYN_WORKFLOW,
+    reportReasons: FORGEVYN_REPORT_REASONS,
     container: VERTICAL_CONTAINER_RULES,
     starterTemplate: STARTER_TEMPLATE,
     adHooks: HOST_AD_HOOKS,
@@ -147,7 +269,7 @@ export const MCP_TOOLS = [
   {
     name: "get_forgevyn_spec",
     description:
-      "Returns the strict 9:16 game container rules, starter HTML template, premade host ad hooks, and the developer's remaining 5 GB storage quota.",
+      "MUST be called first. Returns the full ForgeVyn rulebook the AI must follow: 9:16 format, bundle rules, deploy/update workflow, ad hooks, postMessage events, storage, thumbnails, monetization and report reasons, plus the starter template and remaining quota.",
     inputSchema: {
       type: "object",
       properties: {},

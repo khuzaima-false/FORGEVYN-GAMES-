@@ -32,6 +32,10 @@ import {
 } from "@/components/game-error-boundary";
 import { injectCrashBridge, logGameCrash } from "@/lib/game-crash";
 import { injectHostBridge } from "@/lib/game-host-bridge";
+import {
+  FORGEVYN_REPORT_REASONS,
+  type ForgeVynReportReason,
+} from "@/lib/mcp/spec";
 
 /**
  * Discovery Feed
@@ -85,35 +89,9 @@ const GAMES_SELECT =
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
-const REPORT_REASONS = [
-  {
-    value: "broken",
-    label: "Broken / Won't Load",
-    hint: "It crashes, freezes, or never starts.",
-  },
-  {
-    value: "inappropriate",
-    label: "Inappropriate Content",
-    hint: "Adult content, hate, or another policy violation.",
-  },
-  {
-    value: "spam",
-    label: "Spam / Misleading",
-    hint: "Fake game, misleading title, or repeated spam.",
-  },
-  {
-    value: "clickbait",
-    label: "Fake / Clickbait Thumbnail",
-    hint: "Thumbnail does not match a low-effort game or tricks players into tapping.",
-  },
-  {
-    value: "other",
-    label: "Other",
-    hint: "Something else the moderators should know.",
-  },
-] as const;
+const REPORT_REASONS = FORGEVYN_REPORT_REASONS;
 
-type ReportReason = (typeof REPORT_REASONS)[number]["value"];
+type ReportReason = ForgeVynReportReason;
 
 // Pure data fetch (no state) so it can be reused by the load effect and retry.
 function queryGames() {
