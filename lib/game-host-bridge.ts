@@ -52,6 +52,18 @@ const HOST_BRIDGE = `<script>
       try { cb(detail); } catch (error) {}
     });
   });
+
+  // Active-time heartbeat: only counts seconds while the game tab is visible.
+  var activeSeconds = 0;
+  var lastTick = Date.now();
+  window.setInterval(function () {
+    var now = Date.now();
+    if (!document.hidden) {
+      activeSeconds += Math.floor((now - lastTick) / 1000);
+    }
+    lastTick = now;
+    post("PLAY_TIME_PING", { seconds: activeSeconds });
+  }, 5000);
 })();
 <\/script>`;
 

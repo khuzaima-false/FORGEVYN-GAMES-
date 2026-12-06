@@ -97,7 +97,7 @@ create table if not exists public.game_reports (
   game_id     uuid not null references public.games (id) on delete cascade,
   reporter_id uuid references public.profiles (id) on delete set null,
   reason      text not null
-              check (reason in ('broken', 'inappropriate', 'spam', 'other')),
+              check (reason in ('broken', 'inappropriate', 'spam', 'clickbait', 'other')),
   details     text not null default ''
               check (char_length(details) <= 1000),
   status      text not null default 'open'

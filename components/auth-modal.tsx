@@ -45,6 +45,7 @@ export type DeveloperProfile = {
   bio: string;
   storage_used_bytes: number;
   storage_limit_bytes: number;
+  monetization_status: string;
 };
 
 type AuthContextValue = {
@@ -123,7 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           supabase
             .from("developer_profiles")
             .select(
-              "id, developer_name, team_name, bio, storage_used_bytes, storage_limit_bytes",
+              "id, developer_name, team_name, bio, storage_used_bytes, storage_limit_bytes, monetization_status",
             )
             .eq("id", userId)
             .maybeSingle(),
@@ -154,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           bio: dev.bio,
           storage_used_bytes: Number(dev.storage_used_bytes ?? 0),
           storage_limit_bytes: Number(dev.storage_limit_bytes ?? 0),
+          monetization_status: String(dev.monetization_status ?? "pending"),
         });
         setDeveloperLoading(false);
       } catch {

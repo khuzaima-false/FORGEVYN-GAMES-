@@ -20,8 +20,8 @@ export function DeveloperRequiredCard({ signedIn }: { signedIn: boolean }) {
         </h2>
         <p className="mt-2 text-sm text-slate-400">
           {signedIn
-            ? "Your account is a player account. Create a developer profile to unlock the AI Studio, publishing, 5 GB storage, earnings and dev settings."
-            : "Sign in, then create a developer profile to unlock the AI Studio, publishing, 5 GB storage, earnings and dev settings."}
+            ? "Your account is a player account. Create a developer profile to unlock Studio, publishing, 5 GB storage, earnings and dev settings."
+            : "Sign in, then create a developer profile to unlock Studio, publishing, 5 GB storage, earnings and dev settings."}
         </p>
         <Link
           href="/developer/register"

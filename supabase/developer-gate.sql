@@ -5,7 +5,7 @@
 --
 -- What this enforces in the database (not just the UI):
 --   - Only accounts with a public.developer_profiles row can insert/update/
---     delete their games (publish games from AI Studio).
+--     delete their games (publish games from Studio).
 --   - Only developers can record ad impressions for their games.
 -- ============================================================================
 

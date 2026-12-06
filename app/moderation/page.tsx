@@ -18,7 +18,7 @@ import { useAuth } from "@/components/auth-modal";
 import { supabase } from "@/lib/supabase/client";
 
 type ReportStatus = "open" | "reviewing" | "resolved" | "dismissed";
-type ReportReason = "broken" | "inappropriate" | "spam" | "other";
+type ReportReason = "broken" | "inappropriate" | "spam" | "clickbait" | "other";
 type ModerationAction =
   | "ban"
   | "unban"
@@ -53,6 +53,7 @@ const REPORT_REASON_LABELS: Record<ReportReason, string> = {
   broken: "Broken / won't load",
   inappropriate: "Inappropriate content",
   spam: "Spam / misleading",
+  clickbait: "Fake / clickbait thumbnail",
   other: "Other",
 };
 

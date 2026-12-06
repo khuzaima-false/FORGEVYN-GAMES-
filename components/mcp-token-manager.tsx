@@ -317,7 +317,7 @@ export function McpTokenManager({ developerId }: { developerId: string }) {
         Configure your client with Bearer auth and the endpoint above. The server
         stores only a SHA-256 hash of each token, never the raw value. See{" "}
         <Link href="/studio" className="text-accent hover:underline">
-          AI Studio
+          Studio
         </Link>{" "}
         for game rules.
       </p>

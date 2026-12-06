@@ -43,7 +43,7 @@ ForgeVyn exposes a stateless JSON-RPC 2.0 MCP endpoint at:
 https://forgevyn.com/api/mcp
 ```
 
-Developers generate personal tokens from **AI Studio → Dev settings → Remote MCP access** (or `/developer/settings`). Only a SHA-256 hash of each token is stored in `public.mcp_tokens`.
+Developers generate personal tokens from **Studio → Dev settings → Remote MCP access** (or `/developer/settings`). Only a SHA-256 hash of each token is stored in `public.mcp_tokens`.
 
 The endpoint accepts:
 
@@ -55,9 +55,18 @@ Content-Type: application/json
 
 Tools:
 
+- `list_games` — lists the developer’s own games with `id`, `title`, `status`, `version`, `storageBytes` and `updatedAt`; use it to find a `gameId` before `update_game`.
 - `get_forgevyn_spec` — 9:16 rules, starter HTML, host ad hooks, remaining storage quota.
-- `deploy_game` — validates a self-contained 9:16 HTML bundle, uploads it to Supabase Storage (`game-bundles`), inserts a row into `public.games`, returns `{ gameId, feedUrl, remainingBytes }`.
-- `update_game` — updates an owned game, reconciles the byte delta against the 5 GB quota and increments `version`.
+- `deploy_game` — validates a self-contained 9:16 HTML bundle, uploads it to Supabase Storage (`game-bundles`), inserts a **draft** row into `public.games`, returns `{ gameId, feedUrl, remainingBytes }`.
+- `update_game` — updates an owned game, reconciles the byte delta against the 5 GB quota and increments `version`. Banned games are locked.
+
+Studio has three tabs:
+
+- **Build** — game prompt and 9:16 ad setup.
+- **Game Library** — rename titles, upload/remove thumbnails, publish/unpublish, delete; banned games are locked.
+- **Earnings** — plays, active play time, monetization requests, and the backend-only revenue ledger.
+
+Game reports include **Fake / Clickbait Thumbnail**. Feed ads appear every six games and reward hooks are attributed to the game that requested them. Revenue is calculated only in Supabase SQL/RPC with `NUMERIC` math; clients cannot write balances or payouts.
 
 Server environment required for deploy/update (never commit secrets):
 

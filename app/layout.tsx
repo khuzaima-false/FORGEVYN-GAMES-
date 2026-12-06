@@ -24,13 +24,13 @@ export const metadata: Metadata = {
     template: "%s · ForgeVyn",
   },
   description:
-    "Discover community-made browser games, build your own with AI Studio, and earn from every play on ForgeVyn.",
+    "Discover community-made browser games, build your own in Studio, and earn from every play on ForgeVyn.",
   openGraph: {
     type: "website",
     siteName: "ForgeVyn",
     title: "ForgeVyn — Play. Build. Earn.",
     description:
-      "Discover community-made browser games, build your own with AI Studio, and earn from every play on ForgeVyn.",
+      "Discover community-made browser games, build your own in Studio, and earn from every play on ForgeVyn.",
   },
 };
 

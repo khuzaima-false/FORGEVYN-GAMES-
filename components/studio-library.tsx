@@ -1,0 +1,506 @@
+"use client";
+
+import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ImagePlus,
+  Loader,
+  Lock,
+  Rocket,
+  Save,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { supabase } from "@/lib/supabase/client";
+import { useAuth } from "@/components/auth-modal";
+import { formatStorage, getStorageStatus } from "@/lib/storage";
+
+const THUMBNAIL_BUCKET = "game-thumbnails";
+
+type LibraryGame = {
+  id: string;
+  title: string;
+  status: "draft" | "published" | "banned";
+  version: number;
+  storage_bytes: number;
+  thumbnail_url: string | null;
+  thumbnail_path: string | null;
+  game_code: string;
+  updated_at: string;
+};
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unknown";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function errorMessage(error: { message?: string } | null, fallback: string): string {
+  return error?.message ?? fallback;
+}
+
+export function StudioLibrary() {
+  const { developer, refreshDeveloper } = useAuth();
+
+  const [games, setGames] = useState<LibraryGame[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const refresh = useCallback(() => {
+    setRefreshToken((token) => token + 1);
+  }, []);
+
+  useEffect(() => {
+    const developerId = developer?.id;
+    if (!developerId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+
+      const { data, error: fetchError } = await supabase
+        .from("games")
+        .select(
+          "id, title, status, version, storage_bytes, thumbnail_url, thumbnail_path, game_code, updated_at",
+        )
+        .eq("creator_id", developerId)
+        .order("updated_at", { ascending: false });
+
+      if (cancelled) return;
+
+      if (fetchError) {
+        setError(errorMessage(fetchError, "Could not load your games."));
+      } else {
+        setGames((data ?? []) as LibraryGame[]);
+      }
+
+      setLoading(false);
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [developer, refreshToken]);
+
+  if (!developer) return null;
+
+  const used = Number(developer.storage_used_bytes ?? 0);
+  const limit = Number(developer.storage_limit_bytes ?? 5_368_709_120);
+  const storageStatus = getStorageStatus(used, limit);
+
+  return (
+    <div className="mt-8">
+      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-white">Game Library</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Manage your games — no raw code editing here. Publishing code stays
+              in MCP tools.
+            </p>
+          </div>
+          <div className="text-right text-xs">
+            <p className="text-slate-400">Storage</p>
+            <p className="font-semibold text-white">
+              {formatStorage(storageStatus.usedBytes)} / {formatStorage(storageStatus.limitBytes)}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-400/10 p-4 text-xs text-amber-200">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              <strong>Fake or clickbait thumbnails are not allowed.</strong> On
+              low-effort games they forfeit ad revenue, block monetization, and
+              can be reported by players.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+          {error}
+        </p>
+      )}
+
+      {notice && (
+        <p className="mt-4 flex items-center gap-2 rounded-xl border border-accent/30 bg-accent/10 p-3 text-xs text-accent">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          {notice}
+        </p>
+      )}
+
+      {loading ? (
+        <div className="mt-8 flex justify-center py-16">
+          <Loader className="h-6 w-6 animate-spin text-accent" />
+        </div>
+      ) : games.length === 0 ? (
+        <div className="mt-8 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-10 text-center">
+          <p className="text-sm font-medium text-white">No games yet</p>
+          <p className="mt-1 text-xs text-slate-400">
+            Deploy a game through your MCP client, then publish it here.
+          </p>
+        </div>
+      ) : (
+        <div className="mt-6 grid gap-4 lg:grid-cols-2">
+          {games.map((game) => (
+            <LibraryGameCard
+              key={`${game.id}-${game.title}-${game.updated_at}`}
+              game={game}
+              developerId={developer.id}
+              remainingBytes={storageStatus.remainingBytes}
+              onMessage={(message, isError) => {
+                if (isError) setError(message);
+                else setNotice(message);
+                refresh();
+              }}
+              onQuotaChanged={refreshDeveloper}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LibraryGameCard({
+  game,
+  developerId,
+  remainingBytes,
+  onMessage,
+  onQuotaChanged,
+}: {
+  game: LibraryGame;
+  developerId: string;
+  remainingBytes: number;
+  onMessage: (message: string, isError?: boolean) => void;
+  onQuotaChanged: () => void;
+}) {
+  const [title, setTitle] = useState(game.title);
+  const [busy, setBusy] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
+
+  const locked = game.status === "banned";
+  const published = game.status === "published";
+  const hasBuild = game.game_code.trim().length > 0;
+
+  async function rename() {
+    const next = title.trim();
+    if (!next || next.length > 120 || next === game.title) return;
+
+    setBusy(true);
+    const { error } = await supabase.rpc("library_rename_game", {
+      p_game_id: game.id,
+      p_title: next,
+    });
+    setBusy(false);
+
+    if (error) onMessage(error.message, true);
+    else onMessage("Title saved.");
+  }
+
+  function selectThumbnail(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setSelectionError("Choose a PNG, JPG or WebP image.");
+      setSelectedFile(null);
+      return;
+    }
+
+    if (file.size > remainingBytes) {
+      setSelectionError(
+        `That file is ${formatStorage(file.size)} but only ${formatStorage(remainingBytes)} is free.`,
+      );
+      setSelectedFile(null);
+      return;
+    }
+
+    setSelectionError(null);
+    setSelectedFile(file);
+  }
+
+  async function saveThumbnail() {
+    if (!selectedFile || busy || locked) return;
+
+    setBusy(true);
+
+    const extension = selectedFile.name.split(".").pop()?.slice(0, 8) || "png";
+    const path = `${developerId}/${game.id}/${crypto.randomUUID()}.${extension}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from(THUMBNAIL_BUCKET)
+      .upload(path, selectedFile, {
+        contentType: selectedFile.type,
+        upsert: true,
+      });
+
+    if (uploadError) {
+      setBusy(false);
+      onMessage(uploadError.message, true);
+      return;
+    }
+
+    const publicUrl =
+      supabase.storage.from(THUMBNAIL_BUCKET).getPublicUrl(path).data.publicUrl;
+
+    const { error: rpcError } = await supabase.rpc("library_set_thumbnail", {
+      p_game_id: game.id,
+      p_thumbnail_url: publicUrl,
+      p_thumbnail_path: path,
+      p_thumbnail_bytes: selectedFile.size,
+    });
+
+    if (rpcError) {
+      await supabase.storage.from(THUMBNAIL_BUCKET).remove([path]);
+      setBusy(false);
+      onMessage(rpcError.message, true);
+      return;
+    }
+
+    if (game.thumbnail_path && game.thumbnail_path !== path) {
+      await supabase.storage.from(THUMBNAIL_BUCKET).remove([game.thumbnail_path]);
+    }
+
+    setSelectedFile(null);
+    setBusy(false);
+    onQuotaChanged();
+    onMessage("Thumbnail updated.");
+  }
+
+  async function removeThumbnail() {
+    if (!game.thumbnail_path || busy || locked) return;
+
+    setBusy(true);
+
+    const { error: rpcError } = await supabase.rpc("library_set_thumbnail", {
+      p_game_id: game.id,
+      p_thumbnail_url: "",
+      p_thumbnail_path: "",
+      p_thumbnail_bytes: 0,
+    });
+
+    if (rpcError) {
+      setBusy(false);
+      onMessage(rpcError.message, true);
+      return;
+    }
+
+    await supabase.storage.from(THUMBNAIL_BUCKET).remove([game.thumbnail_path]);
+    setBusy(false);
+    onQuotaChanged();
+    onMessage("Thumbnail removed. Storage quota updated.");
+  }
+
+  async function setPublished(next: boolean) {
+    if (busy || locked) return;
+
+    setBusy(true);
+    const { error } = await supabase.rpc("library_set_published", {
+      p_game_id: game.id,
+      p_published: next,
+    });
+    setBusy(false);
+
+    if (error) onMessage(error.message, true);
+    else onMessage(next ? "Game published." : "Game unpublished.");
+  }
+
+  async function removeGame() {
+    if (busy || locked) return;
+    if (!window.confirm(`Delete "${game.title}"? This cannot be undone.`)) return;
+
+    setBusy(true);
+    const { error } = await supabase.rpc("library_delete_game", {
+      p_game_id: game.id,
+    });
+
+    if (error) {
+      setBusy(false);
+      onMessage(error.message, true);
+      return;
+    }
+
+    if (game.thumbnail_path) {
+      await supabase.storage.from(THUMBNAIL_BUCKET).remove([game.thumbnail_path]);
+    }
+
+    setBusy(false);
+    onQuotaChanged();
+    onMessage("Game deleted. Storage quota reconciled.");
+  }
+
+  return (
+    <article className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="truncate text-sm font-semibold text-white">{game.title}</h3>
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                game.status === "published"
+                  ? "border-accent/30 bg-accent/10 text-accent"
+                  : game.status === "banned"
+                    ? "border-rose-400/30 bg-rose-500/10 text-rose-200"
+                    : "border-white/10 bg-white/5 text-slate-400"
+              }`}
+            >
+              {game.status}
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500">
+            v{game.version} · {formatStorage(game.storage_bytes)} · updated{" "}
+            {formatDate(game.updated_at)}
+          </p>
+        </div>
+
+        {locked && (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-200">
+            <Lock className="h-3.5 w-3.5" />
+            Locked by moderation
+          </span>
+        )}
+      </div>
+
+      <div className="mt-4 flex gap-2">
+        <input
+          type="text"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          maxLength={120}
+          disabled={busy || locked}
+          className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/30 px-3 text-sm text-white disabled:opacity-50"
+        />
+        <button
+          type="button"
+          onClick={rename}
+          disabled={busy || locked || !title.trim() || title.trim() === game.title}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Save className="h-3.5 w-3.5" />
+          Rename
+        </button>
+      </div>
+
+      <div className="mt-5">
+        <p className="text-xs font-medium text-slate-300">Thumbnail</p>
+        {game.thumbnail_url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={game.thumbnail_url}
+            alt={`${game.title} thumbnail`}
+            className="mt-2 aspect-video w-full rounded-xl border border-white/[0.08] object-cover"
+          />
+        )}
+
+        <label
+          className={`mt-3 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-5 text-center transition-colors ${
+            locked
+              ? "cursor-not-allowed border-white/[0.06] opacity-50"
+              : "border-white/15 hover:border-accent/40 hover:bg-accent/5"
+          }`}
+        >
+          <ImagePlus className="h-6 w-6 text-slate-500" />
+          <span className="text-xs font-medium text-slate-300">
+            {game.thumbnail_url ? "Replace thumbnail" : "Upload thumbnail"}
+          </span>
+          <span className="text-[11px] text-slate-500">PNG, JPG or WebP</span>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={selectThumbnail}
+            disabled={locked || busy}
+            className="sr-only"
+          />
+        </label>
+
+        {selectedFile && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs text-amber-200">
+            <span className="truncate">
+              {selectedFile.name} · {formatStorage(selectedFile.size)}
+            </span>
+            <button
+              type="button"
+              onClick={saveThumbnail}
+              disabled={busy || locked}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-300 px-3 font-semibold text-[#1a1205] disabled:opacity-50"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              Save thumbnail
+            </button>
+          </div>
+        )}
+
+        {selectionError && (
+          <p className="mt-2 text-xs text-rose-300">{selectionError}</p>
+        )}
+
+        {game.thumbnail_path && !locked && (
+          <button
+            type="button"
+            onClick={removeThumbnail}
+            disabled={busy}
+            className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Remove thumbnail
+          </button>
+        )}
+
+        <p className="mt-2 text-[11px] text-amber-200/70">
+          Clickbait thumbnails on low-effort games forfeit revenue and can be
+          reported by players.
+        </p>
+      </div>
+
+      <div className="mt-5 flex flex-wrap gap-2">
+        {published ? (
+          <button
+            type="button"
+            onClick={() => setPublished(false)}
+            disabled={busy || locked}
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            Unpublish
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setPublished(true)}
+            disabled={busy || locked || !hasBuild}
+            title={hasBuild ? undefined : "Deploy a playable build through MCP first."}
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-[#04120a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Rocket className="h-3.5 w-3.5" />
+            Publish
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={removeGame}
+          disabled={busy || locked}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          Delete
+        </button>
+      </div>
+    </article>
+  );
+}

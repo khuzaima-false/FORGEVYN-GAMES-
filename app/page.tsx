@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -101,6 +102,11 @@ const REPORT_REASONS = [
     hint: "Fake game, misleading title, or repeated spam.",
   },
   {
+    value: "clickbait",
+    label: "Fake / Clickbait Thumbnail",
+    hint: "Thumbnail does not match a low-effort game or tricks players into tapping.",
+  },
+  {
     value: "other",
     label: "Other",
     hint: "Something else the moderators should know.",
@@ -114,6 +120,7 @@ function queryGames() {
   return supabase
     .from("games")
     .select(GAMES_SELECT)
+    .eq("status", "published")
     .eq("is_published", true)
     .eq("is_banned", false)
     .order("created_at", { ascending: false });
@@ -529,26 +536,38 @@ export default function FeedPage() {
           <EmptyState hasFilters={hasFilters} onClear={() => setQuery("")} />
         ) : (
           <div className="flex flex-col items-center gap-6">
-            {filtered.map((game) => {
+            {filtered.map((game, index) => {
               const liked = likedIds.has(game.id);
               const saved = savedIds.has(game.id);
               const likePending = Boolean(pending[`liked:${game.id}`]);
               const savePending = Boolean(pending[`saved:${game.id}`]);
+              const previousSix = filtered.slice(
+                Math.max(0, index - 5),
+                index + 1,
+              );
+              const showAd = (index + 1) % 6 === 0;
 
               return (
-                <ShortsCard
-                  key={game.id}
-                  game={game}
-                  liked={liked}
-                  saved={saved}
-                  likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
-                  saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
-                  onPlay={() => setActiveGame(game)}
-                  onLike={() => toggleReaction("liked", game.id)}
-                  onSave={() => toggleReaction("saved", game.id)}
-                  onTag={toggleTag}
-                  onReport={() => openReport(game)}
-                />
+                <Fragment key={game.id}>
+                  <ShortsCard
+                    game={game}
+                    liked={liked}
+                    saved={saved}
+                    likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
+                    saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
+                    onPlay={() => setActiveGame(game)}
+                    onLike={() => toggleReaction("liked", game.id)}
+                    onSave={() => toggleReaction("saved", game.id)}
+                    onTag={toggleTag}
+                    onReport={() => openReport(game)}
+                  />
+
+                  {showAd && (
+                    <FeedAdCard
+                      gameIds={previousSix.map((item) => item.id)}
+                    />
+                  )}
+                </Fragment>
               );
             })}
           </div>
@@ -573,6 +592,59 @@ export default function FeedPage() {
           onClose={() => setReportGame(null)}
         />
       )}
+    </div>
+  );
+}
+
+function feedGroupKey(gameIds: string[]): string {
+  let hash = 0;
+
+  for (const id of gameIds) {
+    for (let index = 0; index < id.length; index += 1) {
+      hash = (hash * 31 + id.charCodeAt(index)) | 0;
+    }
+  }
+
+  return `feed-${gameIds.length}-${Math.abs(hash).toString(36)}`;
+}
+
+function FeedAdCard({ gameIds }: { gameIds: string[] }) {
+  const loggedRef = useRef(false);
+
+  useEffect(() => {
+    if (loggedRef.current || gameIds.length === 0) return;
+
+    loggedRef.current = true;
+
+    async function recordAd() {
+      await supabase.rpc("record_feed_ad_event", {
+        p_group_key: feedGroupKey(gameIds),
+        p_game_ids: gameIds,
+      });
+    }
+
+    void recordAd();
+  }, [gameIds]);
+
+  return (
+    <div className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-accent/20 bg-gradient-to-b from-[#0b1424] via-[#0c1d17] to-[#060913] p-5 shadow-2xl">
+      <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
+        <span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-accent">
+          Ad
+        </span>
+        <div>
+          <p className="text-xl font-semibold text-white">
+            Every sixth card pays creators
+          </p>
+          <p className="mt-2 max-w-[280px] text-xs text-slate-400">
+            This feed ad is shared across the six games you just played, weighted
+            by active play time.
+          </p>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-black/30 px-4 py-2 text-[11px] text-slate-500">
+          ForgeVyn · Play. Build. Earn.
+        </div>
+      </div>
     </div>
   );
 }
@@ -769,6 +841,8 @@ function GamePlayer({
   const loadedRef = useRef(false);
   const loggedRef = useRef<Set<string>>(new Set());
   const logCountRef = useRef(0);
+  const playSessionRef = useRef<string>(crypto.randomUUID());
+  const playSecondsRef = useRef(0);
 
   function reloadFrame() {
     setFrameError(null);
@@ -777,6 +851,8 @@ function GamePlayer({
     loadedRef.current = false;
     loggedRef.current.clear();
     logCountRef.current = 0;
+    playSessionRef.current = crypto.randomUUID();
+    playSecondsRef.current = 0;
     setFrameKey((key) => key + 1);
   }
 
@@ -852,6 +928,16 @@ function GamePlayer({
             ? Math.max(0, Math.floor(detail.seconds))
             : undefined;
 
+        if (seconds !== undefined) {
+          playSecondsRef.current = Math.max(playSecondsRef.current, seconds);
+        }
+
+        void supabase.rpc("record_game_play", {
+          p_game_id: game.id,
+          p_session_id: playSessionRef.current,
+          p_active_seconds: playSecondsRef.current,
+        });
+
         setSignal({ type: data.type, seconds });
       }
     }
@@ -862,6 +948,11 @@ function GamePlayer({
 
   function grantAdReward() {
     if (!adRequest) return;
+
+    void supabase.rpc("record_ad_hook_event", {
+      p_game_id: game.id,
+      p_kind: adRequest.kind,
+    });
 
     iframeRef.current?.contentWindow?.postMessage(
       {
@@ -963,6 +1054,11 @@ function GamePlayer({
                   sandbox="allow-scripts"
                   onLoad={() => {
                     loadedRef.current = true;
+                    void supabase.rpc("record_game_play", {
+                      p_game_id: game.id,
+                      p_session_id: playSessionRef.current,
+                      p_active_seconds: 0,
+                    });
                   }}
                   onError={reportLoadFailure}
                 />
@@ -1255,7 +1351,7 @@ function EmptyState({
       <p className="max-w-sm text-sm text-slate-400">
         {hasFilters
           ? "Nothing matches that search. Try a different title or hashtag."
-          : "No published games yet — be the first to build one in the AI Studio."}
+          : "No published games yet — be the first to build one in Studio."}
       </p>
       {hasFilters && (
         <button

@@ -21,6 +21,7 @@ export const VERTICAL_CONTAINER_RULES = {
     "No AI tags or AI percentage badges — games are judged by playability only.",
     "Keep all HTML, CSS and JavaScript in one self-contained document.",
     "Ad and lifecycle events must use window.parent.postMessage with the documented types.",
+    "Active play time is counted automatically by the host while the game tab is visible.",
   ],
 } as const;
 
@@ -134,6 +135,16 @@ export function buildSpec(auth: {
 
 export const MCP_TOOLS = [
   {
+    name: "list_games",
+    description:
+      "Lists the authenticated developer's own games with id, title, status, version, storage bytes and updated time. Use this to find a gameId before update_game.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_forgevyn_spec",
     description:
       "Returns the strict 9:16 game container rules, starter HTML template, premade host ad hooks, and the developer's remaining 5 GB storage quota.",
@@ -146,7 +157,7 @@ export const MCP_TOOLS = [
   {
     name: "deploy_game",
     description:
-      "Validates a self-contained 9:16 HTML/JS game, uploads it to Supabase Storage, publishes it to the ForgeVyn feed, and returns the game id, feed URL and remaining storage.",
+      "Validates a self-contained 9:16 HTML/JS game, uploads it to Supabase Storage, creates a draft game owned by the developer, and returns the game id, feed URL and remaining storage.",
     inputSchema: {
       type: "object",
       required: ["title", "code"],
@@ -168,17 +179,13 @@ export const MCP_TOOLS = [
           minLength: 1,
           description: "Complete self-contained HTML document for the 9:16 game.",
         },
-        isPublished: {
-          type: "boolean",
-          description: "Publish immediately. Defaults to true.",
-        },
       },
     },
   },
   {
     name: "update_game",
     description:
-      "Updates one of the developer's existing games: title, description, publish state and/or HTML bundle. Increments the game version and reconciles storage usage.",
+      "Updates one of the developer's existing games: title, description and/or HTML bundle. Increments the game version and reconciles storage usage.",
     inputSchema: {
       type: "object",
       required: ["gameId"],
@@ -196,7 +203,6 @@ export const MCP_TOOLS = [
           minLength: 1,
           description: "Replacement 9:16 HTML document.",
         },
-        isPublished: { type: "boolean" },
       },
     },
   },

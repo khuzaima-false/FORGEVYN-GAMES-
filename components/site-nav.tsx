@@ -8,7 +8,7 @@ import { useAuth } from "@/components/auth-modal";
  * Main navigation with real permission gating.
  *
  * - Feed is public.
- * - AI Studio and Earnings are developer-only features.
+ * - Studio is a developer-only feature.
  * - Signed-in non-developers get a clear path to create a developer profile.
  */
 export function SiteNav() {
@@ -19,10 +19,7 @@ export function SiteNav() {
 
   const links = [
     { href: "/", label: "Feed" },
-    ...(developer ? [
-      { href: "/studio", label: "AI Studio" },
-      { href: "/earnings", label: "Earnings" },
-    ] : []),
+    ...(developer ? [{ href: "/studio", label: "Studio" }] : []),
   ];
 
   return (

@@ -138,11 +138,6 @@ function readString(args: ToolArgs, key: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function readBoolean(args: ToolArgs, key: string): boolean | undefined {
-  const value = args[key];
-  return typeof value === "boolean" ? value : undefined;
-}
-
 /** Static checks only. The bundle is never evaluated or executed here. */
 function validateBundle(rawCode: unknown): string {
   if (typeof rawCode !== "string" || !rawCode.trim()) {
@@ -243,6 +238,27 @@ function feedUrl(origin: string, gameId: string): string {
   return `${base}/?game=${encodeURIComponent(gameId)}`;
 }
 
+async function handleListGames(tokenHash: string): Promise<unknown> {
+  const { data, error } = await publicSupabase.rpc("mcp_list_games", {
+    p_token_hash: tokenHash,
+  });
+
+  if (error || !data) {
+    throw new ToolError("Could not list your games.", -32003);
+  }
+
+  const rows = Array.isArray(data) ? data : [];
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    version: num(row.version, 1),
+    storageBytes: num(row.storageBytes ?? row.storage_bytes),
+    updatedAt: row.updatedAt ?? row.updated_at,
+  }));
+}
+
 async function handleDeploy(
   auth: McpAuth,
   args: ToolArgs,
@@ -251,7 +267,6 @@ async function handleDeploy(
   const admin = getAdminSupabase();
   const { title, description } = validateMetadata(args, true);
   const code = validateBundle(args.code);
-  const isPublished = readBoolean(args, "isPublished") ?? true;
 
   const newBytes = new TextEncoder().encode(code).byteLength;
   const quota = await loadQuota(auth.userId);
@@ -286,7 +301,8 @@ async function handleDeploy(
     bundle_path: bundlePath,
     aspect_ratio: FORGEVYN_RATIO,
     hashtags: [],
-    is_published: isPublished,
+    status: "draft",
+    is_published: false,
     version: 1,
   });
 
@@ -321,7 +337,7 @@ async function handleUpdate(
   const { data: game, error: gameError } = await admin
     .from("games")
     .select(
-      "id, creator_id, title, description, game_code, bundle_path, storage_bytes, version, is_published",
+      "id, creator_id, title, description, game_code, bundle_path, storage_bytes, version, status",
     )
     .eq("id", gameId)
     .eq("creator_id", auth.userId)
@@ -331,8 +347,11 @@ async function handleUpdate(
     throw new ToolError("Game not found for this developer.", -32004);
   }
 
+  if (game.status === "banned") {
+    throw new ToolError("This game is banned and cannot be updated.", -32004);
+  }
+
   const { title, description } = validateMetadata(args, false);
-  const isPublished = readBoolean(args, "isPublished");
   const rawCode = args.code;
 
   const code = rawCode === undefined ? undefined : validateBundle(rawCode);
@@ -377,7 +396,6 @@ async function handleUpdate(
       description: description ?? game.description,
       game_code: code ?? game.game_code,
       bundle_path: bundlePath,
-      is_published: isPublished ?? game.is_published,
       version: nextVersion,
     })
     .eq("id", gameId)
@@ -500,6 +518,17 @@ export async function POST(request: Request) {
       const origin = new URL(request.url).origin;
 
       try {
+        if (name === "list_games") {
+          if (!hasScope(auth, "mcp.read")) {
+            throw new ToolError("Token does not include the mcp.read scope.", -32003);
+          }
+
+          return jsonRpcResult(
+            id,
+            toolResult(await handleListGames(tokenHash)),
+          );
+        }
+
         if (name === "get_forgevyn_spec") {
           if (!hasScope(auth, "mcp.read")) {
             throw new ToolError("Token does not include the mcp.read scope.", -32003);
