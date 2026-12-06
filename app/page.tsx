@@ -18,6 +18,7 @@ import {
   Heart,
   Info,
   Loader,
+  MessageSquare,
   Play,
   RotateCcw,
   Search,
@@ -32,6 +33,7 @@ import {
 } from "@/components/game-error-boundary";
 import { injectCrashBridge, logGameCrash } from "@/lib/game-crash";
 import { injectHostBridge } from "@/lib/game-host-bridge";
+import { GameComments } from "@/components/game-comments";
 import {
   FORGEVYN_REPORT_REASONS,
   type ForgeVynReportReason,
@@ -815,6 +817,7 @@ function GamePlayer({
   const [frameError, setFrameError] = useState<string | null>(null);
   const [adRequest, setAdRequest] = useState<AdRequest | null>(null);
   const [signal, setSignal] = useState<GameSignal | null>(null);
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadedRef = useRef(false);
   const loggedRef = useRef<Set<string>>(new Set());
@@ -972,6 +975,16 @@ function GamePlayer({
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-xs text-slate-300">
+          <button
+            type="button"
+            onClick={() => setCommentsOpen((value) => !value)}
+            aria-pressed={commentsOpen}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-white/20 hover:text-white"
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Comments</span>
+          </button>
+
           {signal && (
             <span className="hidden rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-accent sm:inline-flex">
               {signal.type === "GAME_OVER"
@@ -998,7 +1011,7 @@ function GamePlayer({
         </div>
       </div>
 
-      <div className="flex flex-1 items-center justify-center p-4">
+      <div className="relative flex flex-1 items-center justify-center p-4">
         <div
           className="relative overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl"
           style={{
@@ -1084,6 +1097,15 @@ function GamePlayer({
             )}
           </GameErrorBoundary>
         </div>
+
+        {commentsOpen && (
+          <div
+            className="absolute bottom-4 right-0 top-4 z-20 w-full max-w-sm border-l border-white/10 bg-[#0b1220] shadow-2xl sm:right-4 sm:rounded-2xl sm:border"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <GameComments gameId={game.id} onClose={() => setCommentsOpen(false)} />
+          </div>
+        )}
       </div>
     </div>
   );

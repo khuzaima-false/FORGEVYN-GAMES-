@@ -18,6 +18,7 @@ const REASON_LABELS: Record<string, string> = {
   broken: "Broken / won't load",
   inappropriate: "Inappropriate content",
   spam: "Spam / misleading",
+  clickbait: "Fake / clickbait thumbnail",
   other: "Other",
 };
 
@@ -82,16 +83,6 @@ export async function POST(request: Request) {
     return Response.json(
       { error: "Supabase is not configured on the server." },
       { status: 500 },
-    );
-  }
-
-  if (!resendKey || !fromEmail) {
-    return Response.json(
-      {
-        error:
-          "Email warnings are not configured. Add RESEND_API_KEY and RESEND_FROM_EMAIL to the server environment.",
-      },
-      { status: 503 },
     );
   }
 
@@ -244,30 +235,41 @@ export async function POST(request: Request) {
   const creatorUsername =
     (creatorData as ProfileRow | null)?.username ?? "developer";
 
-  const { data: targetEmail, error: emailLookupError } = await supabase.rpc(
-    "get_moderator_target_email",
-    { target_user_id: game.creator_id },
+  const reasonLabel = REASON_LABELS[report.reason] ?? "Other";
+
+  // Always deliver the warning in the developer's in-app notification inbox.
+  const notificationTitle = `Moderation warning: ${game.title}`;
+  const notificationBody = [
+    `Report reason: ${reasonLabel}`,
+    "",
+    message,
+  ].join("\n");
+
+  const { error: notificationError } = await supabase.rpc(
+    "create_moderation_notification",
+    {
+      p_user_id: game.creator_id,
+      p_title: notificationTitle,
+      p_body: notificationBody,
+      p_data: {
+        gameId: game.id,
+        reportId: report.id,
+        reason: report.reason,
+      },
+    },
   );
 
-  if (emailLookupError) {
+  if (notificationError) {
     return Response.json(
       {
         error:
-          setupMessage(emailLookupError) ??
-          "Could not look up the developer's email.",
+          setupMessage(notificationError) ??
+          "The in-app warning could not be saved. Please try again.",
       },
       { status: 500 },
     );
   }
 
-  if (!targetEmail || typeof targetEmail !== "string") {
-    return Response.json(
-      { error: "That developer does not have an email address on file." },
-      { status: 400 },
-    );
-  }
-
-  const reasonLabel = REASON_LABELS[report.reason] ?? "Other";
   const finalSubject = (
     subject || `ForgeVyn moderation warning: ${game.title}`
   )
@@ -314,63 +316,78 @@ export async function POST(request: Request) {
   </body>
 </html>`;
 
-  const resendResponse = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${resendKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: [targetEmail],
-      subject: finalSubject,
-      html,
-      text,
-    }),
+  let emailSent = false;
+  let emailWarning: string | null = null;
+
+  let targetEmail: string | null = null;
+
+  if (resendKey && fromEmail) {
+    const { data: emailData, error: emailLookupError } = await supabase.rpc(
+      "get_moderator_target_email",
+      { target_user_id: game.creator_id },
+    );
+
+    if (emailLookupError || typeof emailData !== "string") {
+      emailWarning =
+        "Warning saved to notifications. Could not look up the developer's account email.";
+    } else {
+      targetEmail = emailData;
+    }
+  }
+
+  if (!resendKey || !fromEmail || !targetEmail) {
+    if (!emailWarning) {
+      emailWarning =
+        "Warning saved to the developer's notifications. Email is not configured for this server.";
+    }
+  } else {
+    const resendResponse = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [targetEmail],
+        subject: finalSubject,
+        html,
+        text,
+      }),
+    });
+
+    if (!resendResponse.ok) {
+      const providerError = (await resendResponse
+        .json()
+        .catch(() => null)) as { message?: string } | null;
+
+      emailWarning = providerError?.message
+        ? `Warning saved to notifications. Email failed: ${providerError.message}`
+        : "Warning saved to notifications. Email failed — check RESEND_FROM_EMAIL and your verified domain.";
+    } else {
+      emailSent = true;
+    }
+  }
+
+  const { error: logError } = await supabase.from("moderation_actions").insert({
+    moderator_id: user.id,
+    game_id: game.id,
+    report_id: report.id,
+    action: "warn",
+    note: message,
+    email_sent: emailSent,
   });
 
-  if (!resendResponse.ok) {
-    const providerError = (await resendResponse
-      .json()
-      .catch(() => null)) as { message?: string } | null;
+  const notice = emailWarning
+    ? `${emailWarning} The audit log ${logError ? "could not be saved" : "was saved"}.`
+    : logError
+      ? "Warning delivered by email and notifications, but the audit log could not be saved."
+      : "Warning delivered to the developer's account email and in-app notifications.";
 
-    await supabase.from("moderation_actions").insert({
-      moderator_id: user.id,
-      game_id: game.id,
-      report_id: report.id,
-      action: "warn",
-      note: message,
-      email_sent: false,
-    });
-
-    return Response.json(
-      {
-        error: providerError?.message
-          ? `The email provider rejected the message: ${providerError.message}`
-          : "The email provider rejected the message. Check RESEND_FROM_EMAIL and your verified domain.",
-      },
-      { status: 502 },
-    );
-  }
-
-  const { error: logError } = await supabase
-    .from("moderation_actions")
-    .insert({
-      moderator_id: user.id,
-      game_id: game.id,
-      report_id: report.id,
-      action: "warn",
-      note: message,
-      email_sent: true,
-    });
-
-  if (logError) {
-    return Response.json({
-      ok: true,
-      warning:
-        "Warning email sent, but the moderation audit log could not be saved.",
-    });
-  }
-
-  return Response.json({ ok: true });
+  return Response.json({
+    ok: true,
+    emailSent,
+    notificationSent: true,
+    warning: notice,
+  });
 }

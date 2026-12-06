@@ -15,6 +15,10 @@ import {
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
 import { formatStorage, getStorageStatus } from "@/lib/storage";
+import {
+  compressThumbnail,
+  type CompressedThumbnail,
+} from "@/lib/thumbnail";
 
 const THUMBNAIL_BUCKET = "game-thumbnails";
 
@@ -190,7 +194,9 @@ function LibraryGameCard({
 }) {
   const [title, setTitle] = useState(game.title);
   const [busy, setBusy] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [compressing, setCompressing] = useState(false);
+  const [selectedThumbnail, setSelectedThumbnail] =
+    useState<CompressedThumbnail | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
 
   const locked = game.status === "banned";
@@ -212,40 +218,57 @@ function LibraryGameCard({
     else onMessage("Title saved.");
   }
 
-  function selectThumbnail(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+  async function selectThumbnail(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
       setSelectionError("Choose a PNG, JPG or WebP image.");
-      setSelectedFile(null);
-      return;
-    }
-
-    if (file.size > remainingBytes) {
-      setSelectionError(
-        `That file is ${formatStorage(file.size)} but only ${formatStorage(remainingBytes)} is free.`,
-      );
-      setSelectedFile(null);
+      setSelectedThumbnail(null);
+      input.value = "";
       return;
     }
 
     setSelectionError(null);
-    setSelectedFile(file);
+    setSelectedThumbnail(null);
+    setCompressing(true);
+
+    try {
+      const compressed = await compressThumbnail(file);
+
+      if (compressed.compressedBytes > remainingBytes) {
+        setSelectionError(
+          `That image is ${formatStorage(compressed.compressedBytes)} after compression but only ${formatStorage(remainingBytes)} is free.`,
+        );
+        return;
+      }
+
+      setSelectedThumbnail(compressed);
+    } catch (error) {
+      setSelectionError(
+        error instanceof Error
+          ? error.message
+          : "Could not compress that image.",
+      );
+    } finally {
+      setCompressing(false);
+      input.value = "";
+    }
   }
 
   async function saveThumbnail() {
-    if (!selectedFile || busy || locked) return;
+    if (!selectedThumbnail || busy || compressing || locked) return;
 
+    const thumbnail = selectedThumbnail;
     setBusy(true);
 
-    const extension = selectedFile.name.split(".").pop()?.slice(0, 8) || "png";
-    const path = `${developerId}/${game.id}/${crypto.randomUUID()}.${extension}`;
+    const path = `${developerId}/${game.id}/${crypto.randomUUID()}.${thumbnail.extension}`;
 
     const { error: uploadError } = await supabase.storage
       .from(THUMBNAIL_BUCKET)
-      .upload(path, selectedFile, {
-        contentType: selectedFile.type,
+      .upload(path, thumbnail.blob, {
+        contentType: thumbnail.blob.type,
         upsert: true,
       });
 
@@ -262,7 +285,7 @@ function LibraryGameCard({
       p_game_id: game.id,
       p_thumbnail_url: publicUrl,
       p_thumbnail_path: path,
-      p_thumbnail_bytes: selectedFile.size,
+      p_thumbnail_bytes: thumbnail.compressedBytes,
     });
 
     if (rpcError) {
@@ -276,10 +299,12 @@ function LibraryGameCard({
       await supabase.storage.from(THUMBNAIL_BUCKET).remove([game.thumbnail_path]);
     }
 
-    setSelectedFile(null);
+    setSelectedThumbnail(null);
     setBusy(false);
     onQuotaChanged();
-    onMessage("Thumbnail updated.");
+    onMessage(
+      `Thumbnail updated (${formatStorage(thumbnail.originalBytes)} → ${formatStorage(thumbnail.compressedBytes)}).`,
+    );
   }
 
   async function removeThumbnail() {
@@ -418,20 +443,40 @@ function LibraryGameCard({
           <span className="text-xs font-medium text-slate-300">
             {game.thumbnail_url ? "Replace thumbnail" : "Upload thumbnail"}
           </span>
-          <span className="text-[11px] text-slate-500">PNG, JPG or WebP</span>
+          <span className="text-[11px] text-slate-500">
+            PNG, JPG or WebP · compressed to WebP before upload
+          </span>
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp"
             onChange={selectThumbnail}
-            disabled={locked || busy}
+            disabled={locked || busy || compressing}
             className="sr-only"
           />
         </label>
 
-        {selectedFile && (
+        <p className="mt-2 text-[11px] text-slate-500">
+          Thumbnail bytes count toward your 5 GB game storage quota.
+        </p>
+
+        {compressing && (
+          <p className="mt-3 flex items-center gap-2 text-xs text-slate-400">
+            <Loader className="h-3.5 w-3.5 animate-spin text-accent" />
+            Compressing thumbnail…
+          </p>
+        )}
+
+        {selectedThumbnail && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs text-amber-200">
-            <span className="truncate">
-              {selectedFile.name} · {formatStorage(selectedFile.size)}
+            <span className="min-w-0">
+              <span className="block truncate">
+                {formatStorage(selectedThumbnail.originalBytes)} →{" "}
+                {formatStorage(selectedThumbnail.compressedBytes)}
+              </span>
+              <span className="text-[10px] text-amber-200/70">
+                {selectedThumbnail.width}×{selectedThumbnail.height} ·{" "}
+                {selectedThumbnail.extension.toUpperCase()}
+              </span>
             </span>
             <button
               type="button"

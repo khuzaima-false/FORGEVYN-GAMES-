@@ -35,6 +35,37 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
+## Notifications
+
+ForgeVyn has a logged-in notification inbox at `/notifications` and a bell in the site header.
+
+- Moderation warnings always create an in-app notification for the game developer and also email the account email when Resend is configured.
+- Likes and comments create web notifications only — never email.
+- The notification tables are write-locked; clients can only read and mark their own notifications read.
+- Like/comment notifications are created by database triggers, and future features can use the same notification table.
+
+SQL: `supabase/notifications.sql` (already included in `supabase/schema.sql`).
+
+Email warnings need these Cloudflare Worker secrets:
+
+```bash
+wrangler secret put RESEND_API_KEY --name forgevyn-games
+wrangler secret put RESEND_FROM_EMAIL --name forgevyn-games
+```
+
+The email recipient is the address the developer used to create their Supabase account, read through the moderator-only `get_moderator_target_email()` RPC.
+
+## Thumbnail storage
+
+Thumbnails are stored in the `game-thumbnails` Supabase Storage bucket. New uploads are compressed in the browser to WebP (max 1280×720) before upload, and the compressed byte count is recorded in `games.asset_bytes` so it counts toward the developer’s 5 GB game storage quota.
+
+Existing thumbnails can be migrated with:
+
+```bash
+$env:SUPABASE_SECRET_KEY = "<Supabase secret key>"
+node scripts/compress-existing-thumbnails.mjs
+```
+
 ## Brand assets
 
 The ForgeVyn mark is ForgeVyn green (`#22c55e`) on the dark app background (`#060913`). All web, PWA, Apple, Android, desktop, social-preview and future native-app icons come from `public/brand/`. See `public/brand/README.md` for the exact asset to use on each platform. Regenerate them with `node scripts/generate-brand.mjs`.

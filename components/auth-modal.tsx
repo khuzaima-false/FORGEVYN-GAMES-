@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
+import { NotificationCenter } from "@/components/notification-center";
 
 /**
  * Authentication toolkit:
@@ -557,6 +558,8 @@ export function HeaderAuth() {
 
   return (
     <div className="flex shrink-0 items-center gap-2">
+      <NotificationCenter />
+
       {userId && isModerator && (
         <Link
           href="/moderation"

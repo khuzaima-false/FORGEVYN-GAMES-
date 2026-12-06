@@ -747,9 +747,12 @@ function ModerationReportCard({
       }),
     });
 
-    const payload = (await response
-      .json()
-      .catch(() => null)) as { error?: string; warning?: string } | null;
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+      warning?: string;
+      emailSent?: boolean;
+      notificationSent?: boolean;
+    } | null;
 
     setBusy(false);
 
@@ -759,7 +762,9 @@ function ModerationReportCard({
     }
 
     setForm(null);
-    setNotice(payload?.warning ?? "Warning email sent to the developer.");
+    setNotice(
+      payload?.warning ?? "Warning delivered to the developer's notifications.",
+    );
     onChanged();
   }
 
@@ -956,8 +961,8 @@ function ModerationReportCard({
           </label>
 
           <p className="mt-2 text-[11px] text-slate-500">
-            Email warnings require RESEND_API_KEY and RESEND_FROM_EMAIL on the
-            server.
+            The developer receives this in their in-app notifications. An email
+            is also sent when Resend is configured.
           </p>
 
           <div className="mt-3 flex flex-wrap justify-end gap-2">
