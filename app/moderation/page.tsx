@@ -588,45 +588,49 @@ function ModerationReportCard({
     setError(null);
     setNotice(null);
 
-    const { error: gameError } = await supabase
-      .from("games")
-      .update({
-        is_banned: true,
-        banned_at: new Date().toISOString(),
-        banned_reason: reason.slice(0, 1000),
-      })
-      .eq("id", game.id);
+    const { data: sessionData, error: sessionError } =
+      await supabase.auth.getSession();
 
-    if (gameError) {
-      setError(moderationErrorMessage(gameError));
+    const token = sessionData.session?.access_token;
+
+    if (sessionError || !token) {
+      setError("Your session expired. Please sign in again.");
       setBusy(false);
       return;
     }
 
-    const { error: reportError } = await supabase
-      .from("game_reports")
-      .update({ status: "resolved" })
-      .eq("game_id", game.id)
-      .in("status", ["open", "reviewing"]);
+    const response = await fetch("/api/moderation/ban", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        gameId: game.id,
+        reportId: report.id,
+        reason,
+      }),
+    });
 
-    const { error: logError } = await logAction("ban", reason);
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+      warning?: string;
+      emailSent?: boolean;
+      notificationSent?: boolean;
+    } | null;
 
     setBusy(false);
 
-    if (reportError) {
-      setError("Game banned, but reports could not be updated.");
-      onChanged();
-      return;
-    }
-
-    if (logError) {
-      setNotice("Game banned. The audit log could not be saved.");
-      onChanged();
+    if (!response.ok) {
+      setError(payload?.error ?? "Could not ban that game.");
       return;
     }
 
     setForm(null);
-    setNotice("Game banned and open reports resolved.");
+    setNotice(
+      payload?.warning ??
+        "Game banned. The developer received a notification and email.",
+    );
     onChanged();
   }
 

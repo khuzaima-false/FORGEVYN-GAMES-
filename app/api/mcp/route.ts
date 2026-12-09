@@ -1,7 +1,8 @@
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { publicSupabase } from "@/lib/supabase/public";
+import { getTemplatePayload } from "@/lib/mcp/starter-templates";
+import { buildSpec } from "@/lib/mcp/spec-server";
 import {
-  buildSpec,
   FORGEVYN_BUCKET,
   FORGEVYN_RATIO,
   FORGEVYN_WORKFLOW,
@@ -550,6 +551,24 @@ export async function POST(request: Request) {
               }),
             ),
           );
+        }
+
+        if (name === "get_template") {
+          if (!hasScope(auth, "mcp.read")) {
+            throw new ToolError("Token does not include the mcp.read scope.", -32003);
+          }
+
+          const slug = typeof args.slug === "string" ? args.slug.trim() : "";
+          if (!slug) {
+            throw new ToolError("slug is required. Use lane-runner, tap-arcade, shooter-catcher or quick-puzzle.");
+          }
+
+          const payload = getTemplatePayload(slug);
+          if ("error" in payload && typeof payload.error === "string") {
+            throw new ToolError(payload.error, -32602);
+          }
+
+          return jsonRpcResult(id, toolResult(payload));
         }
 
         if (name === "deploy_game") {

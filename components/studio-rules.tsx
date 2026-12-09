@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Gamepad2,
   Rocket,
   ShieldCheck,
   Sparkles,
@@ -19,6 +20,7 @@ import {
   MESSAGE_EVENTS,
   STARTER_TEMPLATE,
 } from "@/lib/mcp/spec";
+import { STARTER_TEMPLATE_METADATA } from "@/lib/mcp/starter-template-meta";
 
 export function StudioRules() {
   const [copied, setCopied] = useState(false);
@@ -34,6 +36,12 @@ export function StudioRules() {
       "",
       "## Workflow",
       ...FORGEVYN_WORKFLOW,
+      "",
+      "## Starter templates",
+      ...STARTER_TEMPLATE_METADATA.map(
+        (template) =>
+          `- ${template.id}: ${template.description} Fetch with get_template { "slug": "${template.id}" } or ${template.route}.`,
+      ),
       "",
       "## Allowed postMessage events",
       `Game to host: ${MESSAGE_EVENTS.gameToHost.join(", ")}`,
@@ -180,8 +188,46 @@ export function StudioRules() {
 
       <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
         <div className="flex items-center gap-2 text-sm font-medium text-white">
+          <Gamepad2 className="h-4 w-4 text-accent" />
+          Starter templates & engine
+        </div>
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+          These are the same four playable 9:16 starters returned by MCP{" "}
+          <code className="rounded bg-black/30 px-1.5 py-0.5 text-accent">
+            get_template
+          </code>
+          . Each one already contains the ForgeVynMini engine inline.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {STARTER_TEMPLATE_METADATA.map((template) => (
+            <a
+              key={template.id}
+              href={template.route}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-xl border border-white/[0.06] bg-black/20 p-4 transition hover:border-accent/30"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-semibold text-white">{template.name}</p>
+                <span className="rounded-full border border-accent/25 bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
+                  Play 9:16
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                {template.description}
+              </p>
+              <code className="mt-2 block break-all rounded-lg bg-black/40 p-2 text-[10px] text-accent">
+                {`get_template { "slug": "${template.id}" }`}
+              </code>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex items-center gap-2 text-sm font-medium text-white">
           <ShieldCheck className="h-4 w-4 text-accent" />
-          Starter template
+          Minimal starter template
         </div>
         <p className="mt-1 text-[11px] text-slate-500">
           The host injects <code>window.ForgeVyn</code> automatically. Do not

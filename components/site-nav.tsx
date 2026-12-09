@@ -19,13 +19,16 @@ export function SiteNav() {
 
   const links = [
     { href: "/", label: "Feed" },
+    { href: "/templates", label: "Starters" },
     ...(developer ? [{ href: "/studio", label: "Studio" }] : []),
   ];
 
   return (
     <nav aria-label="Main" className="flex items-center gap-0.5 sm:gap-1">
       {links.map((link) => {
-        const active = pathname === link.href;
+        const active =
+          pathname === link.href ||
+          (link.href !== "/" && pathname.startsWith(`${link.href}/`));
         return (
           <Link
             key={link.href}

@@ -40,6 +40,7 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 ForgeVyn has a logged-in notification inbox at `/notifications` and a bell in the site header.
 
 - Moderation warnings always create an in-app notification for the game developer and also email the account email when Resend is configured.
+- Game bans go through `/api/moderation/ban`; the developer receives the same in-app notification plus an account email when Resend is configured.
 - Likes and comments create web notifications only — never email.
 - The notification tables are write-locked; clients can only read and mark their own notifications read.
 - Like/comment notifications are created by database triggers, and future features can use the same notification table.
@@ -91,13 +92,29 @@ Content-Type: application/json
 Tools:
 
 - `list_games` — lists the developer’s own games with `id`, `title`, `status`, `version`, `storageBytes` and `updatedAt`; use it to find a `gameId` before `update_game`.
-- `get_forgevyn_spec` — 9:16 rules, starter HTML, host ad hooks, remaining storage quota.
+- `get_forgevyn_spec` — 9:16 rules, starter templates, the inline `ForgeVynMini` engine API/code, host ad hooks, remaining storage quota.
+- `get_template` — returns one complete self-contained 9:16 starter HTML document with the engine inlined. Slugs: `lane-runner`, `tap-arcade`, `shooter-catcher`, `quick-puzzle`.
 - `deploy_game` — validates a self-contained 9:16 HTML bundle, uploads it to Supabase Storage (`game-bundles`), inserts a **draft** row into `public.games`, returns `{ gameId, feedUrl, remainingBytes }`.
 - `update_game` — updates an owned game, reconciles the byte delta against the 5 GB quota and increments `version`. Banned games are locked.
 
+### Starter templates
+
+The shared engine and four playable starters are defined in `lib/mcp/mini-engine.ts` and `lib/mcp/starter-templates.ts`. The same code is served at:
+
+```text
+/templates                       # gallery with live 9:16 previews
+/templates/lane-runner           # one-touch lane dodger
+/templates/tap-arcade            # tap-to-flap arcade
+/templates/shooter-catcher       # vertical auto-fire shooter/catcher
+/templates/quick-puzzle          # quick tap-grid reaction challenge
+/templates/forgevyn-mini-engine.js
+```
+
+Every starter is a single self-contained HTML file with no external scripts. `get_template` returns the identical HTML, already containing the inlined `ForgeVynMini` engine, so deployed games stay within the existing self-contained bundle validation.
+
 Studio has three tabs:
 
-- **Rules** — the full rulebook, required workflow, ad hooks, allowed events, report reasons and starter template. The MCP `get_forgevyn_spec` tool returns this same rulebook.
+- **Rules** — the full rulebook, required workflow, starter templates, ad hooks, allowed events and report reasons. The MCP `get_forgevyn_spec` tool returns this same rulebook.
 - **Game Library** — rename titles, upload/remove thumbnails, publish/unpublish, delete; banned games are locked.
 - **Earnings** — plays, active play time, monetization requests, and the backend-only revenue ledger.
 

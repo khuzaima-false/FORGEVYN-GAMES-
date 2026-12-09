@@ -3,6 +3,8 @@
  * Shared by the /api/mcp tools and the developer dashboard.
  */
 
+import { STARTER_TEMPLATE_IDS } from "./starter-template-meta";
+
 export const FORGEVYN_BUCKET = "game-bundles";
 export const FORGEVYN_RATIO = "9:16";
 
@@ -74,6 +76,8 @@ export const FORGEVYN_RULES = [
       "Keep all HTML, CSS and JavaScript in one complete HTML document passed as the code argument.",
       "Do not use external script, stylesheet, image or font URLs.",
       "Do not nest iframes, frames, objects or embeds inside the game.",
+      "The game runs in a sandboxed iframe with no same-origin access; never read the parent DOM, cookies or host storage.",
+      "Only communicate with the host through the documented postMessage events; never inject or load ad scripts.",
       "Games must run fully in the browser with no downloads, external servers or paid requirements.",
       "Use only assets you own or have permission to use.",
       "No hate speech, explicit content, harmful material or misleading claims.",
@@ -90,6 +94,18 @@ export const FORGEVYN_RULES = [
       "Publish or unpublish games from Studio → Game Library, not from the MCP tools.",
       "update_game changes title, description and/or code and increments the version.",
       "Banned games are locked: they cannot be updated, republished, re-uploaded or deleted by the developer.",
+    ],
+  },
+  {
+    id: "templates",
+    title: "Starter templates and mini engine",
+    rules: [
+      "Choose lane-runner, tap-arcade, shooter-catcher or quick-puzzle before writing a new game.",
+      "Call get_template with the chosen slug to fetch its complete self-contained HTML, then adapt it.",
+      "The shared ForgeVynMini engine is already inlined into each starter template. Keep it inline; never load it from an external URL.",
+      "ForgeVynMini handles 9:16 canvas scaling, pointer/touch and keyboard input, score/high-score state, collision helpers, zero-file Web Audio effects and game-over/instant-restart state.",
+      "Use engine.requestRevive(), engine.requestReward(type) and engine.onRewardGranted(cb); never embed ad scripts inside game code.",
+      "Do not redefine window.ForgeVyn — the host injects it before the game scripts run.",
     ],
   },
   {
@@ -135,11 +151,12 @@ export const FORGEVYN_RULES = [
 
 export const FORGEVYN_WORKFLOW = [
   "1. Call get_forgevyn_spec and read every rule.",
-  "2. Build a self-contained 9:16 HTML game using the starter template.",
-  "3. Call deploy_game with a title and code — the game is created as draft.",
-  "4. Call list_games to find the gameId when you need to revise a game.",
-  "5. Call update_game with the gameId and replacement code.",
-  "6. Ask the developer to publish the draft in Studio → Game Library.",
+  "2. Choose one of the starter templates in the templates array and call get_template with its slug to fetch the full HTML.",
+  "3. Build a self-contained 9:16 HTML game from that starting point, keeping the ForgeVynMini engine inline.",
+  "4. Call deploy_game with a title and code — the game is created as draft.",
+  "5. Call list_games to find the gameId when you need to revise a game.",
+  "6. Call update_game with the gameId and replacement code.",
+  "7. Ask the developer to publish the draft in Studio → Game Library.",
 ] as const;
 
 export const HOST_AD_HOOKS = [
@@ -224,37 +241,6 @@ export const STARTER_TEMPLATE = `<!doctype html>
 </body>
 </html>`;
 
-export function buildSpec(auth: {
-  developerName: string;
-  teamName: string;
-  storageUsedBytes: number;
-  storageLimitBytes: number;
-  remainingBytes: number;
-}) {
-  return {
-    product: "ForgeVyn",
-    developer: {
-      name: auth.developerName,
-      team: auth.teamName,
-    },
-    instructions:
-      "You must follow every rule in the rules array before building, deploying or updating a ForgeVyn game. Use the workflow array in order.",
-    rules: FORGEVYN_RULES,
-    workflow: FORGEVYN_WORKFLOW,
-    reportReasons: FORGEVYN_REPORT_REASONS,
-    container: VERTICAL_CONTAINER_RULES,
-    starterTemplate: STARTER_TEMPLATE,
-    adHooks: HOST_AD_HOOKS,
-    messaging: MESSAGE_EVENTS,
-    storage: {
-      usedBytes: auth.storageUsedBytes,
-      limitBytes: auth.storageLimitBytes,
-      remainingBytes: auth.remainingBytes,
-      note: "deploy_game and update_game check this quota again on the server.",
-    },
-  };
-}
-
 export const MCP_TOOLS = [
   {
     name: "list_games",
@@ -269,11 +255,29 @@ export const MCP_TOOLS = [
   {
     name: "get_forgevyn_spec",
     description:
-      "MUST be called first. Returns the full ForgeVyn rulebook the AI must follow: 9:16 format, bundle rules, deploy/update workflow, ad hooks, postMessage events, storage, thumbnails, monetization and report reasons, plus the starter template and remaining quota.",
+      "MUST be called first. Returns the full ForgeVyn rulebook the AI must follow: 9:16 format, bundle rules, starter templates, the ForgeVynMini engine API/code, deploy/update workflow, ad hooks, postMessage events, storage, thumbnails, monetization and report reasons, plus remaining quota.",
     inputSchema: {
       type: "object",
       properties: {},
       additionalProperties: false,
+    },
+  },
+  {
+    name: "get_template",
+    description:
+      "Returns one complete self-contained 9:16 Canvas starter template (lane-runner, tap-arcade, shooter-catcher or quick-puzzle) with the ForgeVynMini engine already inlined. Call get_forgevyn_spec first, then adapt the returned HTML and deploy it with deploy_game.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      additionalProperties: false,
+      properties: {
+        slug: {
+          type: "string",
+          enum: STARTER_TEMPLATE_IDS,
+          description:
+            "Starter template id. Use the templates array from get_forgevyn_spec for descriptions.",
+        },
+      },
     },
   },
   {
