@@ -8,8 +8,9 @@ import { DeveloperRequiredCard } from "@/components/developer-required-card";
 import { StudioLibrary } from "@/components/studio-library";
 import { StudioEarnings } from "@/components/studio-earnings";
 import { StudioRules } from "@/components/studio-rules";
+import { StarterGallery } from "@/components/starter-gallery";
 
-type StudioTab = "rules" | "library" | "earnings";
+type StudioTab = "rules" | "starters" | "library" | "earnings";
 
 const TIER_LABELS: Record<string, string> = {
   free: "Free",
@@ -63,6 +64,7 @@ export default function StudioPage() {
 
   const tabs: Array<{ value: StudioTab; label: string }> = [
     { value: "rules", label: "Rules" },
+    { value: "starters", label: "Starters" },
     { value: "library", label: "Game Library" },
     { value: "earnings", label: "Earnings" },
   ];
@@ -120,7 +122,9 @@ export default function StudioPage() {
           ))}
         </div>
 
-        {tab === "library" ? (
+        {tab === "starters" ? (
+          <StarterGallery />
+        ) : tab === "library" ? (
           <StudioLibrary />
         ) : tab === "earnings" ? (
           <StudioEarnings />

@@ -19,7 +19,6 @@ export function SiteNav() {
 
   const links = [
     { href: "/", label: "Feed" },
-    { href: "/templates", label: "Starters" },
     ...(developer ? [{ href: "/studio", label: "Studio" }] : []),
   ];
 

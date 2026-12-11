@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
@@ -68,6 +68,10 @@ export function NotificationCenter({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  // The header bell and the full inbox page can both be mounted at once.
+  // Supabase pools channels by topic, so a shared topic would make the second
+  // instance call .on() on an already-subscribed channel and throw.
+  const channelId = useId();
   const userId = user?.id;
 
   const load = useCallback(async () => {
@@ -105,26 +109,33 @@ export function NotificationCenter({
   useEffect(() => {
     if (!user) return;
 
-    const channel = supabase
-      .channel(`notifications:${user.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${user.id}`,
-        },
-        () => {
-          void load();
-        },
-      )
-      .subscribe();
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    try {
+      channel = supabase
+        .channel(`notifications:${user.id}:${channelId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "notifications",
+            filter: `user_id=eq.${user.id}`,
+          },
+          () => {
+            void load();
+          },
+        )
+        .subscribe();
+    } catch {
+      // Realtime is a nice-to-have: never let it take down the page.
+      channel = null;
+    }
 
     return () => {
-      void supabase.removeChannel(channel);
+      if (channel) void supabase.removeChannel(channel);
     };
-  }, [user, load]);
+  }, [user, load, channelId]);
 
   useEffect(() => {
     function onPointerDown(event: PointerEvent) {
